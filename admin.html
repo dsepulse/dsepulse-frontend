@@ -105,6 +105,21 @@
     border-radius:0 7px 7px 0;padding:10px 12px;margin-top:12px;line-height:1.6}
   .gbar{height:8px;border-radius:99px;background:#243043;overflow:hidden;margin-top:10px}
   .gbar i{display:block;height:100%;background:var(--success);border-radius:99px}
+  /*  Daily digest. The verdict line is the whole point of the card: one
+      sentence saying whether tonight's email goes out, and if not, which of
+      the five conditions stopped it.                                      */
+  .dgv{font-size:14px;font-weight:600;line-height:1.6;margin:4px 0 14px}
+  .dgok{color:var(--success)} .dgno{color:var(--danger)} .dgwait{color:var(--amber)}
+  .dgrow{display:flex;align-items:center;justify-content:space-between;gap:14px;
+    padding:12px 2px;border-top:1px solid var(--panel2)}
+  .dgrow .dgl{font-size:13px}
+  .dgrow .dgl .sub{display:block;margin-top:3px;max-width:62ch}
+  .dgres{padding:2px 9px;border-radius:999px;font-size:11px;font-weight:700;
+    text-transform:uppercase;white-space:nowrap}
+  .dgres-sent{background:#13321f;color:var(--success)}
+  .dgres-blocked{background:#3a2f12;color:var(--amber)}
+  .dgres-error{background:#2a141c;color:var(--danger)}
+  .dgres-paused{background:#243043;color:#9fb0c7}
   @media(max-width:560px){.socialhd{display:none}
     .socialrow{grid-template-columns:1fr 64px;gap:8px}
     .socialrow input{grid-column:1/-1;order:3}}
@@ -324,6 +339,50 @@
       load of the public site. No deploy is needed.</div>
   </div>
 
+  <!--  ══ DAILY DIGEST ═══════════════════════════════════════════════════
+        The 18:00 subscriber email. TWO switches gate it and both are shown,
+        because they fail differently and need different fixes:
+
+          DIGEST_AUTO     a Railway variable. Decides whether the scheduler
+                          thread exists at all. Changing it needs a restart,
+                          so it is reported here but not editable.
+          Automatic send  a config row the scheduler re-reads every minute.
+                          That is the toggle below.
+
+        Send now ignores both — pausing the schedule must not take away the
+        manual way to send.                                              -->
+  <div class="card">
+    <h2>Daily digest <span class="sub" style="text-transform:none;letter-spacing:0">— the 18:00 subscriber email</span></h2>
+    <div id="dgWarn" class="warn" hidden></div>
+    <div id="dgVerdict" class="dgv sub">Loading…</div>
+    <div id="dgMsg" class="msg"></div>
+    <div class="stats" id="dgStats"></div>
+
+    <div class="dgrow" style="margin-top:16px">
+      <span class="dgl">Automatic send
+        <span class="sub">Pauses the 18:00 email. Takes effect within a minute,
+        no deploy and no restart. Send now below still works while paused.</span></span>
+      <label class="sw"><input type="checkbox" id="dgSwitch"
+        onchange="digestSwitch(this.checked)"><span class="sl"></span></label>
+    </div>
+
+    <div class="bar" style="margin-top:16px">
+      <button class="btn" onclick="loadDigest()">&#8635; Refresh</button>
+      <button class="btn" id="dgSend" onclick="digestSendNow()">Send now to all</button>
+    </div>
+
+    <div class="gsec">Last 10 attempts</div>
+    <div class="tbl">
+      <table><thead><tr>
+        <th>When</th><th>For</th><th>Result</th><th>Sent</th><th>Why</th>
+      </tr></thead><tbody id="dgHist">
+        <tr><td colspan="5" class="sub">Loading…</td></tr></tbody></table>
+    </div>
+    <div class="sub" style="margin-top:8px">Recorded by the server, not by this
+      page. Repeat checks after a successful send are not listed — only
+      attempts that resolved, so ten rows is ten real evenings.</div>
+  </div>
+
   <div class="card">
     <h2>Trial win-back emails</h2>
     <div id="wbMsg" class="msg"></div>
@@ -365,7 +424,7 @@ async function unlock(){
   }catch(e){$("gateMsg").textContent="Could not reach backend: "+e.message}
 }
 function lock(){sessionStorage.removeItem("dse_admin_key");location.reload()}
-function boot(){loadStats();loadGrowth();loadUsers();loadPricing();loadCampaigns();loadReferral();loadTools();loadSocial()}
+function boot(){loadStats();loadGrowth();loadUsers();loadPricing();loadCampaigns();loadReferral();loadTools();loadSocial();loadDigest()}
 
 /*  Growth. Everything here comes from /api/admin/growth, which reads the
     users, transactions and subscriptions tables that already exist — no
@@ -1090,6 +1149,185 @@ async function saveTools(){
     if(!r.ok)throw new Error("HTTP "+r.status);
     $("tMsg").textContent="Saved. Hard-refresh the app to see each plan's sidebar update.";
   }catch(e){$("tMsg").textContent="Failed: "+e.message}
+}
+
+/*  ══ DAILY DIGEST ════════════════════════════════════════════════════════
+    Like the campaign card, this panel decides nothing. will_send_tonight,
+    data_ready, already_sent_today and the history are all figures the SERVER
+    returned, so the card cannot disagree with what actually happens at 18:00.
+
+    The one thing it composes is the verdict sentence, because the server
+    returns facts and an admin needs a reason. The conditions below are tested
+    in the same order the scheduler applies them, so the sentence names the
+    first thing that stopped it rather than an arbitrary one.               */
+let DIGEST = {};
+let DG_ARMED = false, DG_ARM_TIMER = null;
+
+function dgStat(l, v, cls){
+  return '<div class="stat"><div class="l">' + l + '</div>' +
+         '<div class="v ' + (cls || "") + '" style="font-size:15px">' + v +
+         '</div></div>';
+}
+
+async function loadDigest(){
+  $("dgMsg").textContent = "Loading digest status…";
+  try{
+    const r = await fetch(`${API}/api/admin/digest-status?x=` + Date.now(),
+                          {headers:H()});
+    if(!r.ok) throw new Error("HTTP " + r.status);
+    DIGEST = await r.json();
+    renderDigest();
+    $("dgMsg").textContent = "Server clock " + esc(DIGEST.now_dhaka || "") +
+                             " Asia/Dhaka.";
+  }catch(e){
+    $("dgVerdict").textContent = "";
+    $("dgMsg").textContent = "Could not load digest status: " + e.message;
+  }
+}
+
+function renderDigest(){
+  const d = DIGEST, nr = d.not_ready || [];
+  //  Setting .checked in script does not fire onchange, so this cannot loop.
+  $("dgSwitch").checked = d.switch_on !== false;
+
+  //  The one state that is BROKEN rather than merely off: the variable is set
+  //  but the thread is not there. Everything else is a choice or a weekend.
+  const w = $("dgWarn");
+  if(d.scheduler_enabled && !d.thread_alive){
+    w.innerHTML = "<b>The scheduler thread is not running.</b> DIGEST_AUTO is " +
+      "set in Railway, but the thread did not start or has since died, so " +
+      "nothing will send at 18:00. Restarting the service starts it again, " +
+      "and the deploy log carries a line beginning [digest] saying why it " +
+      "failed. Send now still works in the meantime.";
+    w.hidden = false;
+  } else { w.hidden = true; w.innerHTML = ""; }
+
+  let v = "", cls = "dgok";
+  if(!d.scheduler_enabled){
+    v = "Nothing sends automatically. DIGEST_AUTO is not set in Railway.";
+    cls = "dgno";
+  } else if(!d.thread_alive){
+    v = "Nothing sends automatically. The scheduler thread is not running.";
+    cls = "dgno";
+  } else if(d.switch_on === false){
+    v = "Paused from this panel. Nothing sends automatically until the switch " +
+        "below is turned back on.";
+    cls = "dgno";
+  } else if(!d.is_trading_day){
+    v = "Not a trading day, so nothing sends today. This is correct, not a fault.";
+    cls = "dgwait";
+  } else if(d.already_sent_today){
+    v = "Today's digest has already gone out. It will not be sent twice.";
+    cls = "dgok";
+  } else if(d.data_ready){
+    v = "Ready. Tonight's digest sends at " + esc(d.sends_at || "18:00") + ".";
+    cls = "dgok";
+  } else {
+    v = "Will send at " + esc(d.sends_at || "18:00") + ", but only once the " +
+        "data lands. " + nr.length + " table" + (nr.length === 1 ? " is" : "s are") +
+        " still behind " + esc(d.today || "") + ": " + nr.map(esc).join(", ") +
+        ". The 17:00 collection normally fills these; if it runs late the " +
+        "digest waits and retries rather than mailing yesterday's numbers.";
+    cls = "dgwait";
+  }
+  $("dgVerdict").className = "dgv " + cls;
+  $("dgVerdict").innerHTML = v;
+
+  $("dgStats").innerHTML =
+    dgStat("Scheduler",
+           d.scheduler_enabled ? (d.thread_alive ? "running" : "not running") : "off",
+           (d.scheduler_enabled && d.thread_alive) ? "dgok" : "dgno") +
+    dgStat("Automatic send", d.switch_on === false ? "paused" : "on",
+           d.switch_on === false ? "dgno" : "dgok") +
+    dgStat("Sends at", esc(d.sends_at || "—")) +
+    dgStat("Trading day", d.is_trading_day ? "yes" : "no",
+           d.is_trading_day ? "" : "dgwait") +
+    dgStat("Data", d.data_ready ? "all tables current" : (nr.length + " behind"),
+           d.data_ready ? "dgok" : "dgwait") +
+    dgStat("Last sent", esc(d.last_sent || "never"), d.last_sent ? "" : "dgno");
+
+  const h = d.history || [];
+  $("dgHist").innerHTML = h.length ? h.map(e =>
+    '<tr><td class="sub">' + esc(e.ts || "") + '</td>' +
+    '<td class="sub">' + esc(e.date || "") + '</td>' +
+    '<td><span class="dgres dgres-' + esc(e.result || "") + '">' +
+      esc(e.result || "") + '</span>' +
+      '<div class="sub">' + esc(e.source || "") + '</div></td>' +
+    '<td>' + (e.sent == null ? "—" : esc(String(e.sent))) +
+      (e.failed ? ' <span style="color:var(--danger)">&middot; ' +
+                  esc(String(e.failed)) + ' failed</span>' : "") + '</td>' +
+    '<td class="sub" style="white-space:normal;max-width:340px">' +
+      esc(e.reason || "") + '</td></tr>'
+  ).join("") : '<tr><td colspan="5" class="sub">Nothing recorded yet. The ' +
+    'first row appears after the next send.</td></tr>';
+}
+
+async function digestSwitch(on){
+  $("dgMsg").textContent = on ? "Resuming…" : "Pausing…";
+  try{
+    const r = await fetch(`${API}/api/admin/digest-switch?on=` + (on ? "true" : "false"),
+      {method:"POST", headers:H()});
+    const d = await r.json().catch(() => ({}));
+    if(!r.ok) throw new Error(d.detail || ("HTTP " + r.status));
+    $("dgMsg").textContent = d.effective
+      ? "Automatic send is on. Tonight's digest goes at the time above."
+      : (d.switch_on
+          ? "Switch is on, but DIGEST_AUTO is not set in Railway, so nothing " +
+            "sends automatically."
+          : "Paused. Nothing sends automatically. Send now still works.");
+  }catch(e){
+    $("dgMsg").textContent = "Not changed — " + e.message;
+  }
+  //  Always re-read. If the write failed, the toggle must snap back to what
+  //  the server actually holds rather than showing what was clicked.
+  loadDigest();
+}
+
+/*  Send now. Two clicks rather than window.confirm, which this file avoids
+    elsewhere for a stated reason. The armed state expires on its own, so a
+    forgotten first click cannot be completed by an unrelated second one
+    minutes later.                                                          */
+function digestSendNow(){
+  const b = $("dgSend");
+  if(!DG_ARMED){
+    DG_ARMED = true;
+    b.textContent = "Click again to confirm";
+    b.classList.add("btn-pri");
+    $("dgMsg").textContent = "This emails today's digest to every paid and " +
+      "in-trial user immediately, whatever the switch above says, and stamps " +
+      "the day so the 18:00 send will not repeat it. Click again within eight " +
+      "seconds to confirm.";
+    clearTimeout(DG_ARM_TIMER);
+    DG_ARM_TIMER = setTimeout(() => {
+      DG_ARMED = false;
+      b.textContent = "Send now to all";
+      b.classList.remove("btn-pri");
+      $("dgMsg").textContent = "Cancelled — nothing was sent.";
+    }, 8000);
+    return;
+  }
+  clearTimeout(DG_ARM_TIMER);
+  DG_ARMED = false;
+  b.disabled = true;
+  b.textContent = "Sending…";
+  b.classList.remove("btn-pri");
+  $("dgMsg").textContent = "Sending. This takes a few seconds — do not press " +
+    "it again, the server finishes even if this page gives up waiting.";
+  fetch(`${API}/api/admin/send-daily`, {method:"POST", headers:H()})
+    .then(r => r.json().then(j => ({ok:r.ok, j:j})))
+    .then(x => {
+      if(!x.ok) throw new Error(x.j.detail || "request refused");
+      $("dgMsg").textContent = (x.j.status === "skipped")
+        ? ("Not sent — " + (x.j.reason || "the data is not ready") + ".")
+        : ("Sent to " + (x.j.sent == null ? "?" : x.j.sent) + " recipients" +
+           (x.j.failed ? (", " + x.j.failed + " failed") : "") + ".");
+    })
+    .catch(e => { $("dgMsg").textContent = "Failed: " + e.message; })
+    .finally(() => {
+      b.disabled = false;
+      b.textContent = "Send now to all";
+      loadDigest();
+    });
 }
 
 if(KEY){fetch(`${API}/api/admin/stats`,{headers:H()}).then(r=>{if(r.ok){$("gate").classList.add("hide");$("app").classList.remove("hide");boot();}}).catch(()=>{});}

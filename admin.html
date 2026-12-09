@@ -120,6 +120,18 @@
   .dgres-blocked{background:#3a2f12;color:var(--amber)}
   .dgres-error{background:#2a141c;color:var(--danger)}
   .dgres-paused{background:#243043;color:#9fb0c7}
+  /*  Daily Facebook post. The canvas is 1080x1080; it is shown small so the
+      card does not become a page of its own, and the person can open the
+      image full size from the browser if they want to inspect it.        */
+  .fbwrap{display:grid;grid-template-columns:300px 1fr;gap:18px;align-items:start;margin-top:14px}
+  .fbcv{width:100%;border-radius:10px;border:1px solid var(--border2);display:block;background:#FAF8F3}
+  .fbcap{width:100%;min-height:210px;resize:vertical;line-height:1.6;
+    font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;font-size:13px}
+  .fbres{padding:2px 9px;border-radius:999px;font-size:11px;font-weight:700;
+    text-transform:uppercase;white-space:nowrap}
+  .fbres-posted{background:#13321f;color:var(--success)}
+  .fbres-error{background:#2a141c;color:var(--danger)}
+  @media(max-width:720px){.fbwrap{grid-template-columns:1fr}}
   @media(max-width:560px){.socialhd{display:none}
     .socialrow{grid-template-columns:1fr 64px;gap:8px}
     .socialrow input{grid-column:1/-1;order:3}}
@@ -383,6 +395,61 @@
       attempts that resolved, so ten rows is ten real evenings.</div>
   </div>
 
+  <!--  ══ DAILY FACEBOOK POST ════════════════════════════════════════════
+        Yesterday's calls against today's closes. PROOF, not product — the
+        server endpoint returns no forward-looking level, so today's entry,
+        target and stop cannot leak into a free post.
+
+        The image is drawn here rather than on the server because Bangla needs
+        complex-script shaping that a browser does correctly and Python does
+        not without extra libraries. The second reason matters more: whoever
+        presses Publish has seen the exact pixels.                        -->
+  <div class="card">
+    <h2>Daily Facebook post <span class="sub" style="text-transform:none;letter-spacing:0">— yesterday's calls, today's result</span></h2>
+    <div id="fbWarn" class="warn" hidden></div>
+    <div id="fbVerdict" class="dgv sub">Loading…</div>
+    <div id="fbMsg" class="msg"></div>
+
+    <div class="fbwrap">
+      <div>
+        <canvas id="fbCanvas" class="fbcv" width="1080" height="1350"></canvas>
+        <div class="sub" style="margin-top:6px">1080 × 1350 (4:5) · drawn in this
+          browser</div>
+        <div id="fbTplNote" class="sub" style="color:var(--amber);margin-top:4px"></div>
+      </div>
+      <div>
+        <label class="sub" style="display:block;margin-bottom:5px">Caption —
+          edit freely, this is what goes out with the image</label>
+        <textarea id="fbCap" class="fbcap"></textarea>
+      </div>
+    </div>
+
+    <div class="bar" style="margin-top:14px">
+      <button class="btn" onclick="loadFb()">&#8635; Refresh</button>
+      <select id="fbTpl" onchange="fbDraw()" title="Which layout to draw">
+        <option value="auto">Layout · by day (auto)</option>
+        <option value="bazaar">রবি · বাজার আজ</option>
+        <option value="bars">সোম · গতকালের ফল</option>
+        <option value="hero">মঙ্গল · সেরা কল</option>
+        <option value="score">বুধ · স্কোরবোর্ড</option>
+        <option value="week">বৃহস্পতি · সপ্তাহের ফল</option>
+      </select>
+      <button class="btn" id="fbPub" onclick="fbPublish()">Publish to Facebook</button>
+    </div>
+
+    <div class="gsec">Last 10 posts</div>
+    <div class="tbl">
+      <table><thead><tr>
+        <th>When</th><th>For</th><th>Result</th><th>Post</th><th>Why</th>
+      </tr></thead><tbody id="fbHist">
+        <tr><td colspan="5" class="sub">Loading…</td></tr></tbody></table>
+    </div>
+    <div class="sub" style="margin-top:8px">Nothing posts on a schedule. The
+      server refuses to publish if today's market row is missing, because
+      api_market() substitutes sample figures when it is — and a post built on
+      those would be invented numbers on a public page.</div>
+  </div>
+
   <div class="card">
     <h2>Trial win-back emails</h2>
     <div id="wbMsg" class="msg"></div>
@@ -424,7 +491,7 @@ async function unlock(){
   }catch(e){$("gateMsg").textContent="Could not reach backend: "+e.message}
 }
 function lock(){sessionStorage.removeItem("dse_admin_key");location.reload()}
-function boot(){loadStats();loadGrowth();loadUsers();loadPricing();loadCampaigns();loadReferral();loadTools();loadSocial();loadDigest()}
+function boot(){loadStats();loadGrowth();loadUsers();loadPricing();loadCampaigns();loadReferral();loadTools();loadSocial();loadDigest();loadFb()}
 
 /*  Growth. Everything here comes from /api/admin/growth, which reads the
     users, transactions and subscriptions tables that already exist — no
@@ -1327,6 +1394,590 @@ function digestSendNow(){
       b.disabled = false;
       b.textContent = "Send now to all";
       loadDigest();
+    });
+}
+
+/*  ══ DAILY FACEBOOK POST ═════════════════════════════════════════════════
+    The server decides what may be published; this draws it and sends it back.
+    Every number on the canvas comes from /api/admin/fb-daily, which is the
+    same _comparison() the digest email uses — so the post and the email can
+    never disagree about what yesterday's calls did.                        */
+let FBDATA = {};
+let FB_ARMED = false, FB_ARM_TIMER = null;
+
+const FB_BN = '"Noto Sans Bengali","Hind Siliguri","Nirmala UI",system-ui,sans-serif';
+const FB_MONO = '"JetBrains Mono",ui-monospace,Menlo,monospace';
+
+async function loadFb(){
+  $("fbMsg").textContent = "Loading…";
+  try{
+    const r = await fetch(`${API}/api/admin/fb-daily?x=` + Date.now(), {headers:H()});
+    if(!r.ok) throw new Error("HTTP " + r.status);
+    FBDATA = await r.json();
+    fbRender();
+    $("fbMsg").textContent = "";
+  }catch(e){
+    $("fbVerdict").textContent = "";
+    $("fbMsg").textContent = "Could not load: " + e.message;
+  }
+}
+
+function fbRender(){
+  const d = FBDATA;
+  const w = $("fbWarn");
+  if(!d.configured){
+    w.innerHTML = "<b>Facebook is not connected.</b> Set FB_PAGE_ID and " +
+      "FB_PAGE_TOKEN in Railway. Everything below still works — you can " +
+      "draw and check the post — but Publish will be refused until they " +
+      "are set.";
+    w.hidden = false;
+  } else { w.hidden = true; w.innerHTML = ""; }
+
+  let v, cls;
+  if(!d.ready){
+    v = "Cannot post today — " + esc(d.blocked || "reason not given") + ".";
+    cls = "dgno";
+  } else if(d.already_posted_today){
+    v = "Today's post has already gone out. It will not be posted twice.";
+    cls = "dgok";
+  } else {
+    v = "Ready. " + d.n + " call" + (d.n === 1 ? "" : "s") + " from " +
+        esc(d.called_on || "") + " scored against today's closes — " +
+        d.up + " up, average " + (d.avg > 0 ? "+" : "") + d.avg + "%.";
+    cls = "dgok";
+  }
+  $("fbVerdict").className = "dgv " + cls;
+  $("fbVerdict").innerHTML = v;
+
+  $("fbCap").value = d.caption || "";
+  fbDraw();
+
+  const h = d.history || [];
+  $("fbHist").innerHTML = h.length ? h.map(e =>
+    '<tr><td class="sub">' + esc(e.ts || "") + '</td>' +
+    '<td class="sub">' + esc(e.date || "") + '</td>' +
+    '<td><span class="fbres fbres-' + esc(e.result || "") + '">' +
+      esc(e.result || "") + '</span></td>' +
+    '<td class="sub">' + esc(e.post_id || "—") + '</td>' +
+    '<td class="sub" style="white-space:normal;max-width:300px">' +
+      esc(e.reason || "") + '</td></tr>'
+  ).join("") : '<tr><td colspan="5" class="sub">Nothing posted yet.</td></tr>';
+}
+
+/*  THE IMAGE — one palette, five layouts, chosen by the day of the week.
+    ────────────────────────────────────────────────────────────────────────
+    THE PALETTE IS THE SITE'S, not a new one. Every value below is lifted
+    from main.py line 7538, the constants the digest email already uses, so
+    the post, the email and the site agree.
+
+    ONE EXCEPTION, and it is deliberate: _GREY #9AA3B0 on paper is about
+    2.4:1 contrast. The email uses it for large labels on white and gets away
+    with it; a 20px label on an image Facebook serves at 400px wide does not.
+    MUTED below is a darkened tone of the same hue used only for small text.
+    The brand grey is kept for decorative weight.
+
+    WHY THE DAYS DIFFER BY STRUCTURE AND NOT BY COLOUR. Five colour schemes
+    would read as five different pages. The palette stays fixed and the
+    LAYOUT changes, so a reader learns the weekly rhythm while the brand
+    stays one thing.
+
+    Sun  bazaar      market snapshot — DSEX, mood, breadth
+    Mon  bars        yesterday's calls, as a chart          ← built
+    Tue  hero        one call, large                        ← not yet
+    Wed  score       30-day record                          ← not yet
+    Thu  week        the week's scorecard                   ← not yet
+
+    Anything not built yet falls back to Mon, which needs only the data the
+    digest already requires. The picker in the panel overrides the day, both
+    for checking a layout and for a day where another one simply fits better. */
+
+const FBC = {
+  paper:"#FAF8F3", cream:"#F4F0E6", navy:"#0D1F3C", gold:"#B8860B",
+  goldbg:"#FDF8EC", goldbd:"#E8D5A0", border:"#E2DECE",
+  green:"#1A6B3C", greenbd:"#C9E5D4", red:"#B91C1C",
+  grey:"#9AA3B0", muted:"#5F6B7A"
+};
+
+const FB_BN_DIGITS = "০১২৩৪৫৬৭৮৯";
+const fbBn = x => String(x).replace(/[0-9]/g, c => FB_BN_DIGITS[+c]);
+const fbCr = n => (Number(n) / 10).toLocaleString("en-US",
+                    {minimumFractionDigits:0, maximumFractionDigits:0});
+
+function fbMarketReady(){
+  const m = (FBDATA || {}).market || {};
+  return m.dsex != null && (m.gainers != null || m.losers != null);
+}
+
+/*  The day decides the layout. Taken from the SERVER's date string rather
+    than the browser clock: an admin in another timezone must not get a
+    different template from the one the data belongs to.                   */
+function fbDayKey(){
+  const sel = ($("fbTpl") && $("fbTpl").value) || "auto";
+  if(sel !== "auto") return sel;
+  const iso = (FBDATA || {}).date || "";
+  const dow = iso ? new Date(iso + "T00:00:00Z").getUTCDay() : 1;
+  return ({0:"bazaar", 1:"bars", 2:"hero", 3:"score", 4:"week"})[dow] || "bars";
+}
+
+function fbDraw(){
+  const d = FBDATA, c = $("fbCanvas"), g = c.getContext("2d");
+  c.width = 1080; c.height = 1350;
+  g.fillStyle = FBC.paper; g.fillRect(0, 0, 1080, 1350);
+
+  if(!d || !d.ready){
+    g.fillStyle = FBC.muted; g.textAlign = "center";
+    g.font = "500 38px " + FB_BN;
+    g.fillText("আজকের পোস্ট তৈরি করা যাচ্ছে না", 540, 675);
+    g.textAlign = "left";
+    return;
+  }
+
+  let t = fbDayKey();
+  let note = "";
+  //  Every fallback is NAMED. A layout that quietly becomes another layout is
+  //  how you end up posting Monday's chart on a Thursday without noticing.
+  if(t === "bazaar" && !fbMarketReady()){
+    note = "No market breadth in today's row — showing the Monday layout."; t = "bars";
+  }
+  if(t === "hero" && !((d.rows || [])[0])){
+    note = "No scored call to feature — showing the Monday layout."; t = "bars";
+  }
+  if(t === "score"){
+    if(!FBTR){
+      if(!FBTR_TRIED) fbLoadTR();
+      note = FBTR_FAILED
+        ? "The 30-day record could not be read — showing the Monday layout."
+        : "Reading the 30-day record…";
+      t = "bars";
+    }
+  }
+  if(t === "week" && (d.week || []).length < 2){
+    note = "Only " + (d.week || []).length + " day(s) of history so far — " +
+           "showing the Monday layout. The week fills in as the panel is opened daily.";
+    t = "bars";
+  }
+  const el = $("fbTplNote"); if(el) el.textContent = note;
+
+  if(t === "bazaar")      fbDrawBazaar(g);
+  else if(t === "hero")   fbDrawHero(g);
+  else if(t === "score")  fbDrawScore(g);
+  else if(t === "week")   fbDrawWeek(g);
+  else                    fbDrawBars(g);
+}
+
+/*  Wednesday's figures come from /api/track-record, which is public and the
+    same endpoint trackrecord.html uses — so the post cannot claim a record
+    the site does not show. It is an expensive query, so it is fetched once,
+    lazily, and only when Wednesday's layout is actually wanted.           */
+let FBTR = null, FBTR_TRIED = false, FBTR_FAILED = false;
+async function fbLoadTR(){
+  FBTR_TRIED = true;
+  try{
+    const r = await fetch(`${API}/api/track-record?days=30&top=3&x=` + Date.now());
+    if(!r.ok) throw new Error("HTTP " + r.status);
+    FBTR = await r.json();
+  }catch(e){
+    FBTR_FAILED = true;
+  }
+  fbDraw();
+}
+
+//  The aggregate to publish: Master Signal is the consensus of the engines and
+//  the one the email already leads with. If it has no resolved sample, fall
+//  back to whichever tool does rather than printing an empty scoreboard.
+function fbAgg(){
+  const tools = (FBTR && FBTR.tools) || [];
+  const pick = tools.filter(t => t.key === "master" && (t.agg||{}).samples)[0]
+            || tools.filter(t => (t.agg||{}).samples)[0];
+  return pick ? {label: pick.label, a: pick.agg} : null;
+}
+
+/*  Shared furniture, so the five layouts cannot drift apart at the edges. */
+function fbChrome(g, line1, line2, line2Colour, standfirst, mono){
+  const W = 1080;
+  g.fillStyle = FBC.navy; g.fillRect(80, 66, 232, 42);
+  g.fillStyle = FBC.paper; g.font = "700 22px " + FB_MONO;
+  g.fillText("DSE PULSE", 100, 95);
+  g.fillStyle = FBC.gold; g.fillRect(320, 84, 60, 6);
+
+  g.fillStyle = FBC.navy; g.font = "700 60px " + FB_BN;
+  g.fillText(line1, 80, 192);
+  g.fillStyle = line2Colour;
+  //  A ticker set in the Bengali face looks like a different brand. Tuesday's
+  //  headline IS a ticker, so it gets the mono face the prices use.
+  g.font = mono ? ("700 88px " + FB_MONO) : ("700 94px " + FB_BN);
+  g.fillText(line2, 80, 292);
+
+  g.fillStyle = FBC.muted; g.font = "400 25px " + FB_MONO;
+  g.fillText(standfirst, 80, 344);
+  g.strokeStyle = FBC.border; g.lineWidth = 2;
+  g.beginPath(); g.moveTo(80, 378); g.lineTo(W - 80, 378); g.stroke();
+}
+
+function fbFooter(g, lineBn){
+  const W = 1080, H = 1350, d = FBDATA, m = d.market || {};
+  g.strokeStyle = FBC.border; g.lineWidth = 2;
+  g.beginPath(); g.moveTo(80, 1222); g.lineTo(W - 80, 1222); g.stroke();
+  g.fillStyle = FBC.muted;
+  g.font = "400 21px " + FB_BN;
+  g.fillText(lineBn, 80, 1260);
+  g.font = "400 21px " + FB_MONO;
+  const chg = Number(m.dsex_change || 0);
+  g.fillText((m.dsex != null
+    ? "DSEX " + Number(m.dsex).toLocaleString("en-US",
+        {minimumFractionDigits:2, maximumFractionDigits:2}) + "  " +
+      (chg >= 0 ? "+" : "") + chg.toFixed(2) + "%  |  "
+    : "") + "বিনিয়োগ পরামর্শ নয়", 80, 1296);
+  g.fillStyle = FBC.gold; g.font = "700 36px " + FB_MONO;
+  g.textAlign = "right"; g.fillText("dsepulse.com", W - 80, 1292);
+  g.textAlign = "left";
+}
+
+/*  ── MONDAY · গতকালের ফল ─────────────────────────────────────────────── */
+function fbDrawBars(g){
+  const d = FBDATA, W = 1080;
+  const rows = (d.rows || []).slice(0, 5);
+  const good = d.n > 0 && (d.up / d.n) > 0.5;
+
+  fbChrome(g, "গতকালের " + fbBn(d.n) + "টি কলের",
+           d.up === d.n ? "সবগুলোই আজ উপরে!"
+                        : fbBn(d.up) + "টি আজ উপরে" + (good ? "!" : ""),
+           good ? FBC.green : FBC.navy,
+           (d.called_on || "") + " এর সিগন্যাল  →  " + (d.date || "") +
+           " এর ক্লোজ   |   গড় " + (d.avg > 0 ? "+" : "") + d.avg + "%");
+
+  const ZERO = 980, UP_MAX = 500, DOWN_MAX = 58, CHART_R = W - 140;
+  const maxUp = Math.max(0.01, ...rows.map(r => Math.max(0, Number(r.pct))));
+  const maxDn = Math.max(0.01, ...rows.map(r => Math.max(0, -Number(r.pct))));
+  const n = rows.length || 1;
+  const slot = (W - 220) / n, bw = Math.min(132, slot - 34);
+
+  g.font = "400 18px " + FB_MONO; g.textAlign = "right";
+  for(let i = 1; i <= 4; i++){
+    const v = maxUp * i / 4, yy = ZERO - (UP_MAX * i / 4);
+    g.strokeStyle = FBC.border; g.lineWidth = 1;
+    g.beginPath(); g.moveTo(80, yy); g.lineTo(CHART_R, yy); g.stroke();
+    g.fillStyle = FBC.grey;
+    g.fillText("+" + (Math.round(v * 10) / 10) + "%", W - 72, yy + 7);
+  }
+  g.textAlign = "left";
+
+  rows.forEach((r, i) => {
+    const pct = Number(r.pct) || 0, up = pct >= 0;
+    const x = 80 + i * slot + (slot - bw) / 2;
+    const h = up ? (pct / maxUp) * UP_MAX : (-pct / maxDn) * DOWN_MAX;
+    //  The leader gets the full brand green; the rest a tint of it, so rank
+    //  is visible before any number is read.
+    g.fillStyle = up ? (i === 0 ? FBC.green : "#6FA786") : FBC.red;
+    g.fillRect(x, up ? ZERO - h : ZERO, bw, Math.max(5, h));
+
+    g.textAlign = "center";
+    g.fillStyle = up ? FBC.green : FBC.red;
+    g.font = "700 " + (i === 0 ? 46 : 36) + "px " + FB_MONO;
+    g.fillText((up ? "+" : "") + (Math.round(pct * 10) / 10) + "%",
+               x + bw/2, up ? ZERO - h - 22 : ZERO + h + 38);
+
+    g.fillStyle = FBC.navy; g.font = "700 24px " + FB_MONO;
+    const code = String(r.code || "");
+    let l1 = code, l2 = "";
+    if(g.measureText(code).width > slot - 20){
+      const cut = Math.ceil(code.length / 2);
+      l1 = code.slice(0, cut); l2 = code.slice(cut);
+    }
+    g.fillText(l1, x + bw/2, ZERO + DOWN_MAX + 64);
+    if(l2) g.fillText(l2, x + bw/2, ZERO + DOWN_MAX + 92);
+    g.fillStyle = FBC.muted; g.font = "400 20px " + FB_MONO;
+    g.fillText("৳" + r.called + "→৳" + r.now, x + bw/2,
+               ZERO + DOWN_MAX + (l2 ? 126 : 98));
+    g.textAlign = "left";
+  });
+
+  g.strokeStyle = FBC.navy; g.lineWidth = 3;
+  g.beginPath(); g.moveTo(80, ZERO); g.lineTo(CHART_R, ZERO); g.stroke();
+  fbFooter(g, "প্রতিটি কল আগের দিন প্রকাশিত। আজকের ক্লোজিং দামে মিলিয়ে দেখা।");
+}
+
+/*  ── SUNDAY · বাজার আজ ───────────────────────────────────────────────── */
+function fbDrawBazaar(g){
+  const d = FBDATA, m = d.market || {}, W = 1080;
+  const chg = Number(m.dsex_change || 0);
+  const mood = String(m.mood || "").toUpperCase();
+  const moodBn = mood === "GREEN" ? "ইতিবাচক"
+               : mood === "RED"   ? "নেতিবাচক" : "মিশ্র";
+  const moodCol = mood === "GREEN" ? FBC.green
+                : mood === "RED"   ? FBC.red : FBC.navy;
+
+  fbChrome(g, "আজকের বাজার", "বাজার " + moodBn, moodCol,
+           (d.date || "") + " এর ক্লোজিং");
+
+  //  DSEX, in a cream panel so the index reads as the headline figure
+  g.fillStyle = FBC.cream; g.fillRect(80, 420, W - 160, 268);
+  g.fillStyle = FBC.gold; g.fillRect(80, 420, 8, 268);
+  g.fillStyle = FBC.gold; g.font = "700 26px " + FB_MONO;
+  g.fillText("DSEX", 124, 476);
+  //  The change goes BELOW the index, not beside it. Beside it, a five-digit
+  //  DSEX ran straight into the percentage — and the index only gets longer.
+  g.fillStyle = FBC.navy; g.font = "700 122px " + FB_MONO;
+  g.fillText(Number(m.dsex).toLocaleString("en-US",
+    {minimumFractionDigits:2, maximumFractionDigits:2}), 124, 582);
+  g.fillStyle = chg >= 0 ? FBC.green : FBC.red;
+  g.font = "700 46px " + FB_MONO;
+  g.fillText((chg >= 0 ? "+" : "") + chg.toFixed(2) + "%", 124, 652);
+
+  //  breadth, as one stacked bar — the shape says the answer before the
+  //  numbers do, which a three-number list never does
+  const gn = Number(m.gainers || 0), ls = Number(m.losers || 0),
+        nt = Number(m.neutral || 0), tot = Math.max(1, gn + ls + nt);
+  g.fillStyle = FBC.navy; g.font = "700 34px " + FB_BN;
+  g.fillText("আজ লেনদেন হওয়া " + fbBn(tot) + "টি শেয়ার", 80, 790);
+
+  const bx = 80, bw = W - 160, by = 824, bh = 64;
+  let cx = bx;
+  [[gn, FBC.green], [nt, "#C9CEC4"], [ls, FBC.red]].forEach(([v, col]) => {
+    const w = (v / tot) * bw;
+    g.fillStyle = col; g.fillRect(cx, by, w, bh); cx += w;
+  });
+  g.strokeStyle = FBC.navy; g.lineWidth = 2; g.strokeRect(bx, by, bw, bh);
+
+  //  legend
+  const leg = [["বেড়েছে", gn, FBC.green], ["অপরিবর্তিত", nt, "#C9CEC4"],
+               ["কমেছে", ls, FBC.red]];
+  leg.forEach(([lab, v, col], i) => {
+    const lx = 80 + i * ((W - 160) / 3);
+    g.fillStyle = col; g.fillRect(lx, 932, 26, 26);
+    g.fillStyle = FBC.navy; g.font = "700 46px " + FB_MONO;
+    g.fillText(String(v), lx + 40, 962);
+    g.fillStyle = FBC.muted; g.font = "500 26px " + FB_BN;
+    g.fillText(lab, lx, 1012);
+  });
+
+  //  turnover, only when the row actually carries it
+  if(m.turnover != null && Number(m.turnover) > 0){
+    g.strokeStyle = FBC.border; g.lineWidth = 2;
+    g.beginPath(); g.moveTo(80, 1066); g.lineTo(W - 80, 1066); g.stroke();
+    g.fillStyle = FBC.muted; g.font = "500 30px " + FB_BN;
+    g.fillText("আজকের টার্নওভার", 80, 1128);
+    //  Two runs, not one: a Bangla word inside a mono run falls back to a
+    //  different face and the spacing goes wrong.
+    g.textAlign = "right";
+    g.fillStyle = FBC.muted; g.font = "500 34px " + FB_BN;
+    g.fillText("কোটি", W - 80, 1132);
+    const uw = g.measureText("কোটি").width;
+    g.fillStyle = FBC.navy; g.font = "700 54px " + FB_MONO;
+    g.fillText("৳" + fbCr(m.turnover), W - 92 - uw, 1132);
+    g.textAlign = "left";
+  }
+
+  fbFooter(g, "ডিএসই-র প্রকাশিত ক্লোজিং তথ্য অনুযায়ী।");
+}
+
+/*  ── TUESDAY · সেরা কল ───────────────────────────────────────────────── */
+function fbDrawHero(g){
+  const d = FBDATA, W = 1080, top = (d.rows || [])[0] || {};
+  const pct = Number(top.pct) || 0, up = pct >= 0;
+
+  fbChrome(g, up ? "গতকালের সেরা কল" : "গতকালের শীর্ষ কল",
+           String(top.code || ""), FBC.navy,
+           (d.called_on || "") + " এ প্রকাশিত  →  " + (d.date || "") + " এর ক্লোজ",
+           true);
+
+  //  the price journey, drawn — an arrow reads as movement, two numbers do not
+  g.fillStyle = FBC.muted; g.font = "500 46px " + FB_MONO;
+  const a = "৳" + top.called;
+  g.fillText(a, 80, 476);
+  const ax = 80 + g.measureText(a).width + 36;
+  g.strokeStyle = FBC.gold; g.lineWidth = 5;
+  g.beginPath(); g.moveTo(ax, 460); g.lineTo(ax + 70, 460); g.stroke();
+  g.fillStyle = FBC.gold;
+  g.beginPath(); g.moveTo(ax + 70, 460); g.lineTo(ax + 52, 448);
+  g.lineTo(ax + 52, 472); g.closePath(); g.fill();
+  g.fillStyle = FBC.navy; g.font = "700 46px " + FB_MONO;
+  g.fillText("৳" + top.now, ax + 100, 476);
+
+  //  the number, in a cream panel so it reads as the subject of the card
+  g.fillStyle = FBC.cream; g.fillRect(80, 540, W - 160, 310);
+  g.fillStyle = FBC.gold; g.fillRect(80, 540, 8, 310);
+  g.textAlign = "center";
+  g.fillStyle = up ? FBC.green : FBC.red;
+  g.font = "700 210px " + FB_MONO;
+  g.fillText((up ? "+" : "") + (Math.round(pct * 10) / 10) + "%", W/2, 740);
+  g.fillStyle = FBC.muted; g.font = "500 34px " + FB_BN;
+  g.fillText("একদিনে", W/2, 800);
+  g.textAlign = "left";
+
+  //  the aggregate, small, so one winner is never mistaken for the whole day
+  g.fillStyle = FBC.navy; g.font = "500 40px " + FB_BN;
+  g.fillText("গতকালের " + fbBn(d.n) + "টি কলের " + fbBn(d.up) + "টি আজ উপরে", 80, 950);
+  g.fillStyle = (d.avg >= 0) ? FBC.green : FBC.red;
+  g.font = "700 44px " + FB_MONO;
+  g.fillText((d.avg > 0 ? "+" : "") + d.avg + "%", 80, 1026);
+  const aw = g.measureText((d.avg > 0 ? "+" : "") + d.avg + "%").width;
+  g.fillStyle = FBC.muted; g.font = "500 30px " + FB_BN;
+  g.fillText("গড় মুভমেন্ট", 80 + aw + 24, 1026);
+
+  //  runners-up, one line each
+  const more = (d.rows || []).slice(1, 4);
+  let y = 1096;
+  more.forEach(r => {
+    const u = Number(r.pct) >= 0;
+    g.fillStyle = FBC.navy; g.font = "700 28px " + FB_MONO;
+    g.fillText(String(r.code || "").slice(0, 14), 80, y);
+    g.textAlign = "right";
+    g.fillStyle = u ? FBC.green : FBC.red; g.font = "700 28px " + FB_MONO;
+    g.fillText((u ? "+" : "") + (Math.round(Number(r.pct) * 10) / 10) + "%", W - 80, y);
+    g.textAlign = "left";
+    y += 44;
+  });
+
+  fbFooter(g, "কলটি আগের দিন প্রকাশিত। আজকের ক্লোজিং দামে মিলিয়ে দেখা।");
+}
+
+/*  ── WEDNESDAY · স্কোরবোর্ড ──────────────────────────────────────────── */
+function fbDrawScore(g){
+  const W = 1080, got = fbAgg();
+  const a = (got && got.a) || {};
+  const n = a.resolved != null ? a.resolved : (a.samples || 0);
+
+  fbChrome(g, "গত ৩০ দিনের", "স্কোরবোর্ড", FBC.navy,
+           (got ? got.label : "") + "  |  " + FBDATA.date);
+
+  //  four panels. Each is one number and what it means — a scoreboard that
+  //  needs a paragraph is not a scoreboard.
+  const cells = [
+    ["মোট কল", String(n), FBC.navy],
+    ["সফল", (a.win_rate != null ? a.win_rate + "%" : "—"),
+      (a.win_rate != null && a.win_rate >= 50) ? FBC.green : FBC.navy],
+    ["গড় রিটার্ন", (a.avg_ret != null ? (a.avg_ret > 0 ? "+" : "") + a.avg_ret + "%" : "—"),
+      (a.avg_ret != null && a.avg_ret >= 0) ? FBC.green : FBC.red],
+    ["সেরা কল", (a.best != null ? "+" + a.best + "%" : "—"), FBC.green]
+  ];
+  const cw = (W - 160 - 24) / 2, ch = 230;
+  cells.forEach(([lab, val, col], i) => {
+    const cx = 80 + (i % 2) * (cw + 24), cy = 430 + Math.floor(i / 2) * (ch + 24);
+    g.fillStyle = FBC.cream; g.fillRect(cx, cy, cw, ch);
+    g.fillStyle = FBC.gold; g.fillRect(cx, cy, 8, ch);
+    g.fillStyle = FBC.muted; g.font = "500 30px " + FB_BN;
+    g.fillText(lab, cx + 36, cy + 66);
+    g.fillStyle = col; g.font = "700 96px " + FB_MONO;
+    g.fillText(val, cx + 36, cy + 176);
+  });
+
+  g.fillStyle = FBC.navy; g.font = "500 32px " + FB_BN;
+  if(a.avg_days_to_hit != null)
+    g.fillText("টার্গেটে পৌঁছাতে গড়ে " + fbBn(a.avg_days_to_hit) + " দিন", 80, 1012);
+  g.fillStyle = FBC.muted; g.font = "400 26px " + FB_BN;
+  g.fillText("প্রতিটি কল প্রকাশের দিনের দামে ধরা, পরে বাজারের দামে মিলিয়ে দেখা।", 80, 1072);
+  g.fillText("সব সংখ্যা dsepulse.com/trackrecord.html পেজে যাচাই করা যায়।", 80, 1118);
+
+  fbFooter(g, "গত ৩০ কার্যদিবসের নিষ্পত্তি হওয়া কল। চলমান কল গণনায় নেই।");
+}
+
+/*  ── THURSDAY · সপ্তাহের ফল ──────────────────────────────────────────── */
+function fbDrawWeek(g){
+  const d = FBDATA, W = 1080;
+  const BN_DAY = ["রবি","সোম","মঙ্গল","বুধ","বৃহস্পতি","শুক্র","শনি"];
+  const wk = (d.week || []).slice(0, 5);
+  const tn = wk.reduce((s, r) => s + (Number(r.n) || 0), 0);
+  const tu = wk.reduce((s, r) => s + (Number(r.up) || 0), 0);
+  const avg = wk.length
+    ? Math.round((wk.reduce((s, r) => s + (Number(r.avg) || 0), 0) / wk.length) * 100) / 100
+    : 0;
+  //  The best call OF THE WEEK, taken from the days actually held.
+  const best = wk.reduce((b, r) =>
+    (r.best_pct != null && (!b || r.best_pct > b.best_pct)) ? r : b, null);
+
+  fbChrome(g, "এই সপ্তাহের " + fbBn(wk.length) + " দিনে",
+           fbBn(tu) + "/" + fbBn(tn) + " কল উপরে", tu * 2 >= tn ? FBC.green : FBC.navy,
+           (wk.length ? wk[wk.length - 1].date + "  →  " + wk[0].date : ""));
+
+  //  one row per day, with a proportional bar — the week's shape at a glance
+  let y = 450;
+  const maxN = Math.max(1, ...wk.map(r => Number(r.n) || 0));
+  wk.slice().reverse().forEach(r => {
+    const dow = BN_DAY[new Date(String(r.date) + "T00:00:00Z").getUTCDay()] || "";
+    g.fillStyle = FBC.navy; g.font = "700 34px " + FB_BN;
+    g.fillText(dow, 80, y + 8);
+    const bx = 260, bw = 520;
+    g.fillStyle = FBC.border; g.fillRect(bx, y - 26, bw * ((Number(r.n)||0) / maxN), 40);
+    g.fillStyle = FBC.green;
+    g.fillRect(bx, y - 26, bw * ((Number(r.up)||0) / maxN), 40);
+    g.fillStyle = FBC.navy; g.font = "700 30px " + FB_MONO;
+    g.fillText((r.up != null ? r.up : "—") + "/" + (r.n != null ? r.n : "—"), bx + bw + 24, y + 6);
+    g.textAlign = "right";
+    g.fillStyle = (Number(r.avg) >= 0) ? FBC.green : FBC.red;
+    g.font = "700 30px " + FB_MONO;
+    g.fillText((Number(r.avg) > 0 ? "+" : "") + (r.avg != null ? r.avg : "—") + "%", W - 80, y + 6);
+    g.textAlign = "left";
+    y += 76;
+  });
+
+  //  the week's best call
+  if(best && best.best_code){
+    g.fillStyle = FBC.cream; g.fillRect(80, y + 20, W - 160, 180);
+    g.fillStyle = FBC.gold; g.fillRect(80, y + 20, 8, 180);
+    g.fillStyle = FBC.muted; g.font = "500 30px " + FB_BN;
+    g.fillText("সপ্তাহের সেরা কল", 120, y + 76);
+    g.fillStyle = FBC.navy; g.font = "700 60px " + FB_MONO;
+    g.fillText(String(best.best_code), 120, y + 156);
+    g.textAlign = "right";
+    g.fillStyle = FBC.green; g.font = "700 84px " + FB_MONO;
+    g.fillText("+" + best.best_pct + "%", W - 120, y + 150);
+    g.textAlign = "left";
+  }
+
+  g.fillStyle = FBC.muted; g.font = "400 26px " + FB_BN;
+  g.fillText("গড় মুভমেন্ট " + (avg > 0 ? "+" : "") + avg + "%  ·  " +
+             fbBn(wk.length) + " দিনের হিসাব", 80, 1162);
+
+  fbFooter(g, "প্রতিদিনের কল পরের দিনের ক্লোজিং দামে মিলিয়ে দেখা।");
+}
+
+/*  Publish. Two clicks, no window.confirm — this file avoids it elsewhere for
+    a stated reason, and posting to a public Page is the least reversible
+    thing in this panel.                                                    */
+function fbPublish(){
+  const b = $("fbPub");
+  if(!FBDATA.ready){ $("fbMsg").textContent = "Nothing to publish."; return; }
+  if(!FB_ARMED){
+    FB_ARMED = true;
+    b.textContent = "Click again to publish";
+    b.classList.add("btn-pri");
+    $("fbMsg").textContent = "This posts the image above to the DSE Pulse " +
+      "Facebook Page, publicly and immediately. Click again within eight " +
+      "seconds to confirm.";
+    clearTimeout(FB_ARM_TIMER);
+    FB_ARM_TIMER = setTimeout(() => {
+      FB_ARMED = false;
+      b.textContent = "Publish to Facebook";
+      b.classList.remove("btn-pri");
+      $("fbMsg").textContent = "Cancelled — nothing was posted.";
+    }, 8000);
+    return;
+  }
+  clearTimeout(FB_ARM_TIMER);
+  FB_ARMED = false;
+  b.disabled = true;
+  b.textContent = "Posting…";
+  b.classList.remove("btn-pri");
+  $("fbMsg").textContent = "Uploading to Facebook…";
+
+  const png = $("fbCanvas").toDataURL("image/png");
+  fetch(`${API}/api/admin/fb-post`, {
+    method: "POST", headers: H(),
+    body: JSON.stringify({image_b64: png, caption: $("fbCap").value})
+  })
+    .then(r => r.json().then(j => ({ok:r.ok, j:j})))
+    .then(x => {
+      if(!x.ok) throw new Error(x.j.detail || "refused");
+      $("fbMsg").textContent = (x.j.status === "already_posted")
+        ? "Already posted today — nothing was sent again."
+        : ("Posted. Facebook id " + (x.j.post_id || "—") + ".");
+    })
+    .catch(e => { $("fbMsg").textContent = "Not posted — " + e.message; })
+    .finally(() => {
+      b.disabled = false;
+      b.textContent = "Publish to Facebook";
+      loadFb();
     });
 }
 

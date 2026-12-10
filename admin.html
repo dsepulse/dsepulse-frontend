@@ -426,6 +426,8 @@
 
     <div class="bar" style="margin-top:14px">
       <button class="btn" onclick="loadFb()">&#8635; Refresh</button>
+      <button class="btn btn-pri" onclick="fbDownload()">&#8681; Download image</button>
+      <button class="btn" onclick="fbCopyCaption()">Copy caption</button>
       <select id="fbTpl" onchange="fbDraw()" title="Which layout to draw">
         <option value="auto">Layout · by day (auto)</option>
         <option value="bazaar">রবি · বাজার আজ</option>
@@ -434,7 +436,7 @@
         <option value="score">বুধ · পরিসংখ্যান</option>
         <option value="week">বৃহস্পতি · সপ্তাহের ফল</option>
       </select>
-      <button class="btn" id="fbPub" onclick="fbPublish()">Publish to Facebook</button>
+      <button class="btn" id="fbPub" onclick="fbPublish()" hidden>Publish to Facebook</button>
     </div>
 
     <div class="gsec">Last 10 posts</div>
@@ -1425,11 +1427,19 @@ async function loadFb(){
 function fbRender(){
   const d = FBDATA;
   const w = $("fbWarn");
+  //  Not an error state. Meta moved pages_manage_posts behind Tech Provider
+  //  and App Review in 2026 — tested on two apps, with and without a business
+  //  portfolio, and the permission is not offered at Standard Access either
+  //  way. So this card produces the post and a human places it. The publish
+  //  endpoint stays in the backend, dormant, in case that ever changes.
+  const pub = $("fbPub");
+  if(pub) pub.hidden = !d.configured;
   if(!d.configured){
-    w.innerHTML = "<b>Facebook is not connected.</b> Set FB_PAGE_ID and " +
-      "FB_PAGE_TOKEN in Railway. Everything below still works — you can " +
-      "draw and check the post — but Publish will be refused until they " +
-      "are set.";
+    w.innerHTML = "<b>Posting is manual.</b> Facebook no longer grants " +
+      "<code>pages_manage_posts</code> without App Review, so the Publish " +
+      "button is hidden. Download the image, copy the caption, and post it " +
+      "to the Page yourself — about twenty seconds. Everything else on this " +
+      "card is unchanged.";
     w.hidden = false;
   } else { w.hidden = true; w.innerHTML = ""; }
 
@@ -1531,6 +1541,7 @@ function fbDayKey(){
     An edited caption is never overwritten. Loading fresh data clears the flag,
     because a new day's numbers under yesterday's words would be worse.      */
 let FB_CAP_EDITED = false;
+let FB_LAYOUT = "bars";
 
 function fbScoreCaption(){
   const got = fbAgg();
@@ -1608,6 +1619,7 @@ function fbDraw(){
   }
   const el = $("fbTplNote"); if(el) el.textContent = note;
 
+  FB_LAYOUT = t;
   if(t === "bazaar")      fbDrawBazaar(g);
   else if(t === "hero")   fbDrawHero(g);
   else if(t === "score")  fbDrawScore(g);
@@ -2080,6 +2092,40 @@ function fbDrawWeek(g){
              fbBn(wk.length) + " কার্যদিবসের হিসাব", 80, 1162);
 
   fbFooter(g, "প্রতিটি সিগন্যাল পরবর্তী কার্যদিবসের ক্লোজিং মূল্যে মূল্যায়িত।");
+}
+
+/*  Download. The filename carries the date and the layout, so a folder of
+    these stays sortable and you can tell at a glance which day went out.   */
+function fbDownload(){
+  const c = $("fbCanvas");
+  if(!FBDATA || !FBDATA.ready){ $("fbMsg").textContent = "Nothing to download."; return; }
+  const name = "dsepulse-" + (FBDATA.date || "image") + "-" + FB_LAYOUT + ".png";
+  c.toBlob(function(b){
+    if(!b){ $("fbMsg").textContent = "The image could not be encoded."; return; }
+    const u = URL.createObjectURL(b);
+    const a = document.createElement("a");
+    a.href = u; a.download = name;
+    document.body.appendChild(a); a.click(); a.remove();
+    //  Revoked on a timer rather than at once: some browsers have not finished
+    //  reading the blob by the time click() returns.
+    setTimeout(function(){ URL.revokeObjectURL(u); }, 4000);
+    $("fbMsg").textContent = "Saved " + name;
+  }, "image/png");
+}
+
+function fbCopyCaption(){
+  const el = $("fbCap");
+  if(!el || !el.value){ $("fbMsg").textContent = "No caption to copy."; return; }
+  const done = function(){ $("fbMsg").textContent = "Caption copied."; };
+  //  The async clipboard needs a secure context and a permission grant; the
+  //  select-and-execCommand path works everywhere and costs two lines.
+  if(navigator.clipboard && navigator.clipboard.writeText){
+    navigator.clipboard.writeText(el.value).then(done, function(){
+      el.select(); document.execCommand("copy"); done();
+    });
+  } else {
+    el.select(); document.execCommand("copy"); done();
+  }
 }
 
 /*  Publish. Two clicks, no window.confirm — this file avoids it elsewhere for

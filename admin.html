@@ -420,7 +420,7 @@
       <div>
         <label class="sub" style="display:block;margin-bottom:5px">Caption —
           edit freely, this is what goes out with the image</label>
-        <textarea id="fbCap" class="fbcap"></textarea>
+        <textarea id="fbCap" class="fbcap" oninput="FB_CAP_EDITED=true"></textarea>
       </div>
     </div>
 
@@ -1449,7 +1449,9 @@ function fbRender(){
   $("fbVerdict").className = "dgv " + cls;
   $("fbVerdict").innerHTML = v;
 
-  $("fbCap").value = d.caption || "";
+  //  The caption is set by fbDraw, which is the only thing that knows which
+  //  layout survived the fallbacks. Fresh data means a fresh caption.
+  FB_CAP_EDITED = false;
   fbDraw();
 
   const h = d.history || [];
@@ -1519,6 +1521,45 @@ function fbDayKey(){
   return ({0:"bazaar", 1:"bars", 2:"hero", 3:"score", 4:"week"})[dow] || "bars";
 }
 
+/*  ONE CAPTION PER LAYOUT.
+    The caption used to be the daily summary whatever the image showed. On
+    10 Dec that put Thursday's weekly chart beside a caption about one day's
+    calls — each correct alone, contradictory together. The server now returns
+    a caption per layout; Wednesday's is built here because only the panel
+    has the track-record figures.
+
+    An edited caption is never overwritten. Loading fresh data clears the flag,
+    because a new day's numbers under yesterday's words would be worse.      */
+let FB_CAP_EDITED = false;
+
+function fbScoreCaption(){
+  const got = fbAgg();
+  if(!got) return ((FBDATA || {}).captions || {}).bars || "";
+  const a = got.a, n = (a.resolved != null) ? a.resolved : (a.samples || 0);
+  const L = ["গত ৩০ দিনে " + n + "টি কল নিষ্পত্তি হয়েছে।", ""];
+  if(a.win_rate != null) L.push("সফল — " + a.win_rate + "%");
+  if(a.avg_ret != null)
+    L.push("গড় রিটার্ন — " + (a.avg_ret > 0 ? "+" : "") + a.avg_ret + "%");
+  if(a.best != null) L.push("সেরা কল — +" + a.best + "%");
+  if(a.avg_days_to_hit != null)
+    L.push("টার্গেটে পৌঁছাতে গড়ে " + a.avg_days_to_hit + " দিন");
+  if(n > 0 && n < 50)
+    L.push("", "নমুনা এখনো ছোট — সংখ্যা বদলাতে পারে। আমরা যেটুকু আছে সেটুকুই দেখাই।");
+  L.push("", "সব সংখ্যা dsepulse.com/trackrecord.html পেজে যাচাই করা যায়।",
+         "", "আজকের সিগন্যাল → dsepulse.com", "",
+         "⚠️ এটা বিনিয়োগ পরামর্শ নয়। অতীতের ফল ভবিষ্যতের নিশ্চয়তা নয়।");
+  return L.join(String.fromCharCode(10));
+}
+
+function fbSetCaption(t){
+  if(FB_CAP_EDITED) return;
+  const el = $("fbCap"); if(!el) return;
+  const caps = (FBDATA || {}).captions || {};
+  const c = (t === "score") ? fbScoreCaption()
+                            : (caps[t] || FBDATA.caption || "");
+  if(c) el.value = c;
+}
+
 function fbDraw(){
   const d = FBDATA, c = $("fbCanvas"), g = c.getContext("2d");
   c.width = 1080; c.height = 1350;
@@ -1563,6 +1604,10 @@ function fbDraw(){
   else if(t === "score")  fbDrawScore(g);
   else if(t === "week")   fbDrawWeek(g);
   else                    fbDrawBars(g);
+
+  //  AFTER the fallbacks, so the words match the picture that was drawn and
+  //  not the one that was asked for.
+  fbSetCaption(t);
 }
 
 /*  Wednesday's figures come from /api/track-record, which is public and the
@@ -1867,7 +1912,15 @@ function fbDrawScore(g){
     g.fillText("টার্গেটে পৌঁছাতে গড়ে " + fbBn(a.avg_days_to_hit) + " দিন", 80, 1012);
   g.fillStyle = FBC.muted; g.font = "400 26px " + FB_BN;
   g.fillText("প্রতিটি কল প্রকাশের দিনের দামে ধরা, পরে বাজারের দামে মিলিয়ে দেখা।", 80, 1072);
-  g.fillText("সব সংখ্যা dsepulse.com/trackrecord.html পেজে যাচাই করা যায়।", 80, 1118);
+  //  THE SAMPLE, STATED. A hit rate from 23 calls can move twenty points next
+  //  month — the September BD benchmark moved fourteen when its sample grew
+  //  from 24 days to 35. A number that carries its own caveat survives being
+  //  checked; one that does not gets quoted back at you when it moves.
+  if(n > 0 && n < 50)
+    g.fillText(fbBn(n) + "টি কলের হিসাব — নমুনা এখনো ছোট, সংখ্যা বদলাতে পারে।",
+               80, 1118);
+  g.fillText("সব সংখ্যা dsepulse.com/trackrecord.html পেজে যাচাই করা যায়।",
+             80, (n > 0 && n < 50) ? 1164 : 1118);
 
   fbFooter(g, "গত ৩০ কার্যদিবসের নিষ্পত্তি হওয়া কল। চলমান কল গণনায় নেই।");
 }
@@ -1876,7 +1929,15 @@ function fbDrawScore(g){
 function fbDrawWeek(g){
   const d = FBDATA, W = 1080;
   const BN_DAY = ["রবি","সোম","মঙ্গল","বুধ","বৃহস্পতি","শুক্র","শনি"];
-  const wk = (d.week || []).slice(0, 5);
+  //  TODAY COMES FROM THE LIVE FIGURES, not the stored row. The stored row is
+  //  written whenever the panel is opened, so a row written this morning can
+  //  disagree with the comparison as it stands this evening — which is exactly
+  //  what happened on 10 Dec: the caption said 4 of 13 while this card said
+  //  8/13 for the same day. One source of truth for today removes the class
+  //  of bug rather than the instance.
+  const wk = (d.week || []).slice(0, 5).map(r =>
+    (r.date === d.date) ? Object.assign({}, r,
+      {n: d.n, up: d.up, avg: d.avg}) : r);
   const tn = wk.reduce((s, r) => s + (Number(r.n) || 0), 0);
   const tu = wk.reduce((s, r) => s + (Number(r.up) || 0), 0);
   const avg = wk.length

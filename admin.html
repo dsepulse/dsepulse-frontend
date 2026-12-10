@@ -1709,6 +1709,18 @@ function fbAgg(){
   return pick ? {label: pick.label, a: pick.agg} : null;
 }
 
+/*  Shrink a string until it fits the width given. Returns the size it settled
+    on, so the caller sets the font once more and draws. Used for every piece
+    of text whose length depends on live data or on translated copy.         */
+function fbFit(g, text, size, family, maxW, minSize){
+  g.font = "700 " + size + "px " + family;
+  while(g.measureText(text).width > maxW && size > (minSize || 32)){
+    size -= 2;
+    g.font = "700 " + size + "px " + family;
+  }
+  return size;
+}
+
 /*  Shared furniture, so the five layouts cannot drift apart at the edges. */
 function fbChrome(g, line1, line2, line2Colour, standfirst, mono){
   const W = 1080;
@@ -1717,12 +1729,19 @@ function fbChrome(g, line1, line2, line2Colour, standfirst, mono){
   g.fillText("DSE PULSE", 100, 95);
   g.fillStyle = FBC.gold; g.fillRect(320, 84, 60, 6);
 
-  g.fillStyle = FBC.navy; g.font = "700 60px " + FB_BN;
+  //  AUTO-FIT. The headline is built from live numbers and translated copy,
+  //  so its width is not knowable when the layout is written. "৩৮/৭২ সিগন্যাল
+  //  ঊর্ধ্বমুখী" ran off the canvas on 10 Dec where the old "কল উপরে" had
+  //  fitted — a formal register costs characters. Shrinking beats clipping,
+  //  and beats wrapping, which would push the chart down into the footer.
+  g.fillStyle = FBC.navy;
+  g.font = "700 " + fbFit(g, line1, 60, FB_BN, W - 160, 34) + "px " + FB_BN;
   g.fillText(line1, 80, 192);
   g.fillStyle = line2Colour;
   //  A ticker set in the Bengali face looks like a different brand. Tuesday's
   //  headline IS a ticker, so it gets the mono face the prices use.
-  g.font = mono ? ("700 88px " + FB_MONO) : ("700 94px " + FB_BN);
+  const f2 = mono ? FB_MONO : FB_BN;
+  g.font = "700 " + fbFit(g, line2, mono ? 88 : 94, f2, W - 160, 46) + "px " + f2;
   g.fillText(line2, 80, 292);
 
   g.fillStyle = FBC.muted; g.font = "400 25px " + FB_MONO;

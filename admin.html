@@ -2097,20 +2097,31 @@ function fbDrawWeek(g){
 /*  Download. The filename carries the date and the layout, so a folder of
     these stays sortable and you can tell at a glance which day went out.   */
 function fbDownload(){
-  const c = $("fbCanvas");
   if(!FBDATA || !FBDATA.ready){ $("fbMsg").textContent = "Nothing to download."; return; }
-  const name = "dsepulse-" + (FBDATA.date || "image") + "-" + FB_LAYOUT + ".png";
-  c.toBlob(function(b){
-    if(!b){ $("fbMsg").textContent = "The image could not be encoded."; return; }
-    const u = URL.createObjectURL(b);
-    const a = document.createElement("a");
-    a.href = u; a.download = name;
-    document.body.appendChild(a); a.click(); a.remove();
-    //  Revoked on a timer rather than at once: some browsers have not finished
-    //  reading the blob by the time click() returns.
-    setTimeout(function(){ URL.revokeObjectURL(u); }, 4000);
-    $("fbMsg").textContent = "Saved " + name;
-  }, "image/png");
+
+  /*  SYNCHRONOUS ON PURPOSE.
+      The first version used canvas.toBlob(), which is async. fbDraw() resets
+      canvas.width on every call, and resetting width WIPES the canvas — so a
+      redraw landing between toBlob() and its callback meant the saved file
+      held a different layout from the one on screen. The weekly card hits
+      this every time: it draws the Monday chart first, then redraws as the
+      week once the backfill arrives. On 10 Dec the panel showed the week and
+      the file contained bars.
+
+      fbDraw() first so the pixels match the current state, then toDataURL(),
+      which captures at that instant and cannot be overtaken.                */
+  fbDraw();
+  const layout = FB_LAYOUT;
+  const url = $("fbCanvas").toDataURL("image/png");
+  if(!url || url.length < 2000){
+    $("fbMsg").textContent = "The image could not be encoded."; return;
+  }
+  const name = "dsepulse-" + (FBDATA.date || "image") + "-" + layout + ".png";
+  const a = document.createElement("a");
+  a.href = url; a.download = name;
+  document.body.appendChild(a); a.click(); a.remove();
+  //  Name the layout back, so a mismatch is visible rather than silent.
+  $("fbMsg").textContent = "Saved " + name + "  (" + layout + " layout)";
 }
 
 function fbCopyCaption(){

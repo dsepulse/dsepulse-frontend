@@ -430,8 +430,8 @@
         <option value="auto">Layout · by day (auto)</option>
         <option value="bazaar">রবি · বাজার আজ</option>
         <option value="bars">সোম · গতকালের ফল</option>
-        <option value="hero">মঙ্গল · সেরা কল</option>
-        <option value="score">বুধ · স্কোরবোর্ড</option>
+        <option value="hero">মঙ্গল · সর্বোচ্চ রিটার্ন</option>
+        <option value="score">বুধ · পরিসংখ্যান</option>
         <option value="week">বৃহস্পতি · সপ্তাহের ফল</option>
       </select>
       <button class="btn" id="fbPub" onclick="fbPublish()">Publish to Facebook</button>
@@ -1536,18 +1536,18 @@ function fbScoreCaption(){
   const got = fbAgg();
   if(!got) return ((FBDATA || {}).captions || {}).bars || "";
   const a = got.a, n = (a.resolved != null) ? a.resolved : (a.samples || 0);
-  const L = ["গত ৩০ দিনে " + n + "টি কল নিষ্পত্তি হয়েছে।", ""];
-  if(a.win_rate != null) L.push("সফল — " + a.win_rate + "%");
+  const L = ["৩০ কার্যদিবসে " + n + "টি সিগন্যাল নিষ্পত্তি হয়েছে।", ""];
+  if(a.win_rate != null) L.push("সাফল্যের হার — " + a.win_rate + "%");
   if(a.avg_ret != null)
     L.push("গড় রিটার্ন — " + (a.avg_ret > 0 ? "+" : "") + a.avg_ret + "%");
-  if(a.best != null) L.push("সেরা কল — +" + a.best + "%");
+  if(a.best != null) L.push("সর্বোচ্চ রিটার্ন — +" + a.best + "%");
   if(a.avg_days_to_hit != null)
     L.push("টার্গেটে পৌঁছাতে গড়ে " + a.avg_days_to_hit + " দিন");
   if(n > 0 && n < 50)
-    L.push("", "নমুনা এখনো ছোট — সংখ্যা বদলাতে পারে। আমরা যেটুকু আছে সেটুকুই দেখাই।");
-  L.push("", "সব সংখ্যা dsepulse.com/trackrecord.html পেজে যাচাই করা যায়।",
-         "", "আজকের সিগন্যাল → dsepulse.com", "",
-         "⚠️ এটা বিনিয়োগ পরামর্শ নয়। অতীতের ফল ভবিষ্যতের নিশ্চয়তা নয়।");
+    L.push("", "সীমিত নমুনা; পরিসংখ্যান পরিবর্তিত হতে পারে।");
+  L.push("", "সকল পরিসংখ্যান dsepulse.com/trackrecord.html-এ যাচাইযোগ্য।",
+         "", "আজকের সিগন্যাল: dsepulse.com", "",
+         "বিনিয়োগ পরামর্শ নয়। অতীতের ফলাফল ভবিষ্যৎ ফলাফলের নিশ্চয়তা বহন করে না।");
   return L.join(String.fromCharCode(10));
 }
 
@@ -1556,7 +1556,8 @@ function fbSetCaption(t){
   const el = $("fbCap"); if(!el) return;
   const caps = (FBDATA || {}).captions || {};
   const c = (t === "score") ? fbScoreCaption()
-                            : (caps[t] || FBDATA.caption || "");
+          : (t === "week")    ? fbWeekCaption()
+                              : (caps[t] || FBDATA.caption || "");
   if(c) el.value = c;
 }
 
@@ -1568,7 +1569,7 @@ function fbDraw(){
   if(!d || !d.ready){
     g.fillStyle = FBC.muted; g.textAlign = "center";
     g.font = "500 38px " + FB_BN;
-    g.fillText("আজকের পোস্ট তৈরি করা যাচ্ছে না", 540, 675);
+    g.fillText("আজকের প্রতিবেদন তৈরি করা সম্ভব নয়", 540, 675);
     g.textAlign = "left";
     return;
   }
@@ -1592,9 +1593,17 @@ function fbDraw(){
       t = "bars";
     }
   }
-  if(t === "week" && (d.week || []).length < 2){
-    note = "Only " + (d.week || []).length + " day(s) of history so far — " +
-           "showing the Monday layout. The week fills in as the panel is opened daily.";
+  if(t === "week" && !FBWK && !FBWK_TRIED){
+    fbLoadWeek();
+    note = "Working out the week from stored sessions\u2026";
+    t = "bars";
+  }
+  if(t === "week" && fbWeekRows().length < 2){
+    note = "Only " + fbWeekRows().length + " session(s) could be scored — " +
+           "showing the Monday layout. " +
+           (FBWK_FAILED ? "The backfill could not be read." :
+            "The digest was dark from 2 Sep to 30 Nov, so earlier sessions " +
+            "cannot be recovered.");
     t = "bars";
   }
   const el = $("fbTplNote"); if(el) el.textContent = note;
@@ -1625,6 +1634,69 @@ async function fbLoadTR(){
     FBTR_FAILED = true;
   }
   fbDraw();
+}
+
+/*  THE REAL WEEK.
+    fb_week only holds what the panel happened to record. /api/admin/fb-week-history
+    works the week out from digest_snapshot and the stored closes, so it does not
+    depend on anyone having opened this page. Expensive, so fetched once and only
+    when the weekly layout is wanted.
+
+    TODAY still comes from the live comparison — the backfill deliberately stops
+    at yesterday, because today's figures move as the session moves.           */
+let FBWK = null, FBWK_TRIED = false, FBWK_FAILED = false;
+
+async function fbLoadWeek(){
+  FBWK_TRIED = true;
+  try{
+    const r = await fetch(`${API}/api/admin/fb-week-history?sessions=5&x=` + Date.now(),
+                          {headers:H()});
+    if(!r.ok) throw new Error("HTTP " + r.status);
+    FBWK = (await r.json()).sessions || [];
+  }catch(e){
+    FBWK_FAILED = true;
+  }
+  fbDraw();
+}
+
+/*  ONE array, used by both the chart and the caption, so the picture and the
+    words are physically incapable of disagreeing.                            */
+function fbWeekRows(){
+  const d = FBDATA || {};
+  const t = (d.rows && d.rows[0]) || {};
+  const live = (d.ready && d.n) ? [{
+    date: d.date, n: d.n, up: d.up, avg: d.avg,
+    best_code: t.code,
+    best_pct: (t.pct != null) ? Math.round(t.pct * 100) / 100 : null
+  }] : [];
+  //  Computed history when it loaded; the accumulated store as the fallback,
+  //  minus today, which `live` already covers.
+  const hist = (FBWK && FBWK.length) ? FBWK
+             : (d.week || []).filter(r => r.date !== d.date);
+  return live.concat(hist).slice(0, 5);
+}
+
+function fbWeekCaption(){
+  const BN_DAY = ["রবি","সোম","মঙ্গল","বুধ","বৃহস্পতি","শুক্র","শনি"];
+  const wk = fbWeekRows();
+  if(wk.length < 2) return ((FBDATA || {}).captions || {}).bars || "";
+  const tn = wk.reduce((s, r) => s + (Number(r.n) || 0), 0);
+  const tu = wk.reduce((s, r) => s + (Number(r.up) || 0), 0);
+  let best = null;
+  wk.forEach(r => { if(r.best_pct != null && (!best || r.best_pct > best.best_pct)) best = r; });
+  const L = ["সপ্তাহের " + wk.length + " কার্যদিবসে " + tn + "টি সিগন্যালের " +
+             tu + "টি ঊর্ধ্বমুখী।", ""];
+  wk.slice().reverse().forEach(r => {
+    const dw = BN_DAY[new Date(String(r.date) + "T00:00:00Z").getUTCDay()] || "";
+    L.push(dw + "  " + r.up + "/" + r.n + "  (" +
+           (Number(r.avg) > 0 ? "+" : "") + r.avg + "%)");
+  });
+  if(best && best.best_code)
+    L.push("", "সপ্তাহের সর্বোচ্চ রিটার্ন: " + best.best_code + "  +" + best.best_pct + "%");
+  L.push("", "প্রতিটি সিগন্যাল পরবর্তী কার্যদিবসের ক্লোজিং মূল্যে মূল্যায়িত।",
+         "", "আজকের সিগন্যাল: dsepulse.com", "",
+         "বিনিয়োগ পরামর্শ নয়। অতীতের ফলাফল ভবিষ্যৎ ফলাফলের নিশ্চয়তা বহন করে না।");
+  return L.join(String.fromCharCode(10));
 }
 
 //  The aggregate to publish: Master Signal is the consensus of the engines and
@@ -1684,12 +1756,12 @@ function fbDrawBars(g){
   const rows = (d.rows || []).slice(0, 5);
   const good = d.n > 0 && (d.up / d.n) > 0.5;
 
-  fbChrome(g, "গতকালের " + fbBn(d.n) + "টি কলের",
-           d.up === d.n ? "সবগুলোই আজ উপরে!"
-                        : fbBn(d.up) + "টি আজ উপরে" + (good ? "!" : ""),
+  fbChrome(g, "গতকালের " + fbBn(d.n) + "টি সিগন্যালের",
+           d.up === d.n ? "সবগুলো ঊর্ধ্বমুখী"
+                        : fbBn(d.up) + "টি ঊর্ধ্বমুখী",
            good ? FBC.green : FBC.navy,
            (d.called_on || "") + " এর সিগন্যাল  →  " + (d.date || "") +
-           " এর ক্লোজ   |   গড় " + (d.avg > 0 ? "+" : "") + d.avg + "%");
+           " এর ক্লোজিং   |   গড় " + (d.avg > 0 ? "+" : "") + d.avg + "%");
 
   const ZERO = 980, UP_MAX = 500, DOWN_MAX = 58, CHART_R = W - 140;
   const maxUp = Math.max(0.01, ...rows.map(r => Math.max(0, Number(r.pct))));
@@ -1739,7 +1811,7 @@ function fbDrawBars(g){
 
   g.strokeStyle = FBC.navy; g.lineWidth = 3;
   g.beginPath(); g.moveTo(80, ZERO); g.lineTo(CHART_R, ZERO); g.stroke();
-  fbFooter(g, "প্রতিটি কল আগের দিন প্রকাশিত। আজকের ক্লোজিং দামে মিলিয়ে দেখা।");
+  fbFooter(g, "সিগন্যালগুলো পূর্ববর্তী কার্যদিবসে প্রকাশিত; আজকের ক্লোজিং মূল্যে মূল্যায়িত।");
 }
 
 /*  ── SUNDAY · বাজার আজ ───────────────────────────────────────────────── */
@@ -1752,7 +1824,7 @@ function fbDrawBazaar(g){
   const moodCol = mood === "GREEN" ? FBC.green
                 : mood === "RED"   ? FBC.red : FBC.navy;
 
-  fbChrome(g, "আজকের বাজার", "বাজার " + moodBn, moodCol,
+  fbChrome(g, "বাজার পর্যালোচনা", "বাজারভাব " + moodBn, moodCol,
            (d.date || "") + " এর ক্লোজিং");
 
   //  DSEX, in a cream panel so the index reads as the headline figure
@@ -1774,7 +1846,7 @@ function fbDrawBazaar(g){
   const gn = Number(m.gainers || 0), ls = Number(m.losers || 0),
         nt = Number(m.neutral || 0), tot = Math.max(1, gn + ls + nt);
   g.fillStyle = FBC.navy; g.font = "700 34px " + FB_BN;
-  g.fillText("আজ লেনদেন হওয়া " + fbBn(tot) + "টি শেয়ার", 80, 790);
+  g.fillText("লেনদেনকৃত " + fbBn(tot) + "টি শেয়ার", 80, 790);
 
   const bx = 80, bw = W - 160, by = 824, bh = 64;
   let cx = bx;
@@ -1785,8 +1857,8 @@ function fbDrawBazaar(g){
   g.strokeStyle = FBC.navy; g.lineWidth = 2; g.strokeRect(bx, by, bw, bh);
 
   //  legend
-  const leg = [["বেড়েছে", gn, FBC.green], ["অপরিবর্তিত", nt, "#C9CEC4"],
-               ["কমেছে", ls, FBC.red]];
+  const leg = [["ঊর্ধ্বমুখী", gn, FBC.green], ["অপরিবর্তিত", nt, "#C9CEC4"],
+               ["নিম্নমুখী", ls, FBC.red]];
   leg.forEach(([lab, v, col], i) => {
     const lx = 80 + i * ((W - 160) / 3);
     g.fillStyle = col; g.fillRect(lx, 932, 26, 26);
@@ -1801,7 +1873,7 @@ function fbDrawBazaar(g){
     g.strokeStyle = FBC.border; g.lineWidth = 2;
     g.beginPath(); g.moveTo(80, 1066); g.lineTo(W - 80, 1066); g.stroke();
     g.fillStyle = FBC.muted; g.font = "500 30px " + FB_BN;
-    g.fillText("আজকের টার্নওভার", 80, 1128);
+    g.fillText("মোট লেনদেন", 80, 1128);
     //  Two runs, not one: a Bangla word inside a mono run falls back to a
     //  different face and the spacing goes wrong.
     g.textAlign = "right";
@@ -1813,15 +1885,15 @@ function fbDrawBazaar(g){
     g.textAlign = "left";
   }
 
-  fbFooter(g, "ডিএসই-র প্রকাশিত ক্লোজিং তথ্য অনুযায়ী।");
+  fbFooter(g, "সূত্র: ডিএসই প্রকাশিত ক্লোজিং তথ্য।");
 }
 
-/*  ── TUESDAY · সেরা কল ───────────────────────────────────────────────── */
+/*  ── TUESDAY · সর্বোচ্চ রিটার্ন ───────────────────────────────────────────────── */
 function fbDrawHero(g){
   const d = FBDATA, W = 1080, top = (d.rows || [])[0] || {};
   const pct = Number(top.pct) || 0, up = pct >= 0;
 
-  fbChrome(g, up ? "গতকালের সেরা কল" : "গতকালের শীর্ষ কল",
+  fbChrome(g, up ? "সর্বোচ্চ রিটার্ন" : "শীর্ষ সিগন্যাল",
            String(top.code || ""), FBC.navy,
            (d.called_on || "") + " এ প্রকাশিত  →  " + (d.date || "") + " এর ক্লোজ",
            true);
@@ -1847,18 +1919,18 @@ function fbDrawHero(g){
   g.font = "700 210px " + FB_MONO;
   g.fillText((up ? "+" : "") + (Math.round(pct * 10) / 10) + "%", W/2, 740);
   g.fillStyle = FBC.muted; g.font = "500 34px " + FB_BN;
-  g.fillText("একদিনে", W/2, 800);
+  g.fillText("এক কার্যদিবসে", W/2, 800);
   g.textAlign = "left";
 
   //  the aggregate, small, so one winner is never mistaken for the whole day
   g.fillStyle = FBC.navy; g.font = "500 40px " + FB_BN;
-  g.fillText("গতকালের " + fbBn(d.n) + "টি কলের " + fbBn(d.up) + "টি আজ উপরে", 80, 950);
+  g.fillText("গতকালের " + fbBn(d.n) + "টি সিগন্যালের " + fbBn(d.up) + "টি ঊর্ধ্বমুখী", 80, 950);
   g.fillStyle = (d.avg >= 0) ? FBC.green : FBC.red;
   g.font = "700 44px " + FB_MONO;
   g.fillText((d.avg > 0 ? "+" : "") + d.avg + "%", 80, 1026);
   const aw = g.measureText((d.avg > 0 ? "+" : "") + d.avg + "%").width;
   g.fillStyle = FBC.muted; g.font = "500 30px " + FB_BN;
-  g.fillText("গড় মুভমেন্ট", 80 + aw + 24, 1026);
+  g.fillText("গড় পরিবর্তন", 80 + aw + 24, 1026);
 
   //  runners-up, one line each
   const more = (d.rows || []).slice(1, 4);
@@ -1874,27 +1946,27 @@ function fbDrawHero(g){
     y += 44;
   });
 
-  fbFooter(g, "কলটি আগের দিন প্রকাশিত। আজকের ক্লোজিং দামে মিলিয়ে দেখা।");
+  fbFooter(g, "সিগন্যালটি পূর্ববর্তী কার্যদিবসে প্রকাশিত; আজকের ক্লোজিং মূল্যে মূল্যায়িত।");
 }
 
-/*  ── WEDNESDAY · স্কোরবোর্ড ──────────────────────────────────────────── */
+/*  ── WEDNESDAY · পরিসংখ্যান ──────────────────────────────────────────── */
 function fbDrawScore(g){
   const W = 1080, got = fbAgg();
   const a = (got && got.a) || {};
   const n = a.resolved != null ? a.resolved : (a.samples || 0);
 
-  fbChrome(g, "গত ৩০ দিনের", "স্কোরবোর্ড", FBC.navy,
+  fbChrome(g, "৩০ কার্যদিবসের", "পরিসংখ্যান", FBC.navy,
            (got ? got.label : "") + "  |  " + FBDATA.date);
 
   //  four panels. Each is one number and what it means — a scoreboard that
   //  needs a paragraph is not a scoreboard.
   const cells = [
-    ["মোট কল", String(n), FBC.navy],
-    ["সফল", (a.win_rate != null ? a.win_rate + "%" : "—"),
+    ["মোট সিগন্যাল", String(n), FBC.navy],
+    ["সাফল্যের হার", (a.win_rate != null ? a.win_rate + "%" : "—"),
       (a.win_rate != null && a.win_rate >= 50) ? FBC.green : FBC.navy],
     ["গড় রিটার্ন", (a.avg_ret != null ? (a.avg_ret > 0 ? "+" : "") + a.avg_ret + "%" : "—"),
       (a.avg_ret != null && a.avg_ret >= 0) ? FBC.green : FBC.red],
-    ["সেরা কল", (a.best != null ? "+" + a.best + "%" : "—"), FBC.green]
+    ["সর্বোচ্চ রিটার্ন", (a.best != null ? "+" + a.best + "%" : "—"), FBC.green]
   ];
   const cw = (W - 160 - 24) / 2, ch = 230;
   cells.forEach(([lab, val, col], i) => {
@@ -1911,18 +1983,18 @@ function fbDrawScore(g){
   if(a.avg_days_to_hit != null)
     g.fillText("টার্গেটে পৌঁছাতে গড়ে " + fbBn(a.avg_days_to_hit) + " দিন", 80, 1012);
   g.fillStyle = FBC.muted; g.font = "400 26px " + FB_BN;
-  g.fillText("প্রতিটি কল প্রকাশের দিনের দামে ধরা, পরে বাজারের দামে মিলিয়ে দেখা।", 80, 1072);
+  g.fillText("প্রতিটি সিগন্যাল প্রকাশের কার্যদিবসের মূল্যে নির্ধারিত, পরবর্তীতে বাজারমূল্যে মূল্যায়িত।", 80, 1072);
   //  THE SAMPLE, STATED. A hit rate from 23 calls can move twenty points next
   //  month — the September BD benchmark moved fourteen when its sample grew
   //  from 24 days to 35. A number that carries its own caveat survives being
   //  checked; one that does not gets quoted back at you when it moves.
   if(n > 0 && n < 50)
-    g.fillText(fbBn(n) + "টি কলের হিসাব — নমুনা এখনো ছোট, সংখ্যা বদলাতে পারে।",
+    g.fillText(fbBn(n) + "টি সিগন্যালের নমুনা — সীমিত নমুনায় পরিসংখ্যান পরিবর্তিত হতে পারে।",
                80, 1118);
-  g.fillText("সব সংখ্যা dsepulse.com/trackrecord.html পেজে যাচাই করা যায়।",
+  g.fillText("সকল পরিসংখ্যান dsepulse.com/trackrecord.html-এ যাচাইযোগ্য।",
              80, (n > 0 && n < 50) ? 1164 : 1118);
 
-  fbFooter(g, "গত ৩০ কার্যদিবসের নিষ্পত্তি হওয়া কল। চলমান কল গণনায় নেই।");
+  fbFooter(g, "৩০ কার্যদিবসের নিষ্পত্তিকৃত সিগন্যাল; চলমান সিগন্যাল গণনার বাইরে।");
 }
 
 /*  ── THURSDAY · সপ্তাহের ফল ──────────────────────────────────────────── */
@@ -1935,9 +2007,7 @@ function fbDrawWeek(g){
   //  what happened on 10 Dec: the caption said 4 of 13 while this card said
   //  8/13 for the same day. One source of truth for today removes the class
   //  of bug rather than the instance.
-  const wk = (d.week || []).slice(0, 5).map(r =>
-    (r.date === d.date) ? Object.assign({}, r,
-      {n: d.n, up: d.up, avg: d.avg}) : r);
+  const wk = fbWeekRows();
   const tn = wk.reduce((s, r) => s + (Number(r.n) || 0), 0);
   const tu = wk.reduce((s, r) => s + (Number(r.up) || 0), 0);
   const avg = wk.length
@@ -1947,8 +2017,8 @@ function fbDrawWeek(g){
   const best = wk.reduce((b, r) =>
     (r.best_pct != null && (!b || r.best_pct > b.best_pct)) ? r : b, null);
 
-  fbChrome(g, "এই সপ্তাহের " + fbBn(wk.length) + " দিনে",
-           fbBn(tu) + "/" + fbBn(tn) + " কল উপরে", tu * 2 >= tn ? FBC.green : FBC.navy,
+  fbChrome(g, "সপ্তাহের " + fbBn(wk.length) + " কার্যদিবসে",
+           fbBn(tu) + "/" + fbBn(tn) + " সিগন্যাল ঊর্ধ্বমুখী", tu * 2 >= tn ? FBC.green : FBC.navy,
            (wk.length ? wk[wk.length - 1].date + "  →  " + wk[0].date : ""));
 
   //  one row per day, with a proportional bar — the week's shape at a glance
@@ -1977,7 +2047,7 @@ function fbDrawWeek(g){
     g.fillStyle = FBC.cream; g.fillRect(80, y + 20, W - 160, 180);
     g.fillStyle = FBC.gold; g.fillRect(80, y + 20, 8, 180);
     g.fillStyle = FBC.muted; g.font = "500 30px " + FB_BN;
-    g.fillText("সপ্তাহের সেরা কল", 120, y + 76);
+    g.fillText("সপ্তাহের সর্বোচ্চ রিটার্ন", 120, y + 76);
     g.fillStyle = FBC.navy; g.font = "700 60px " + FB_MONO;
     g.fillText(String(best.best_code), 120, y + 156);
     g.textAlign = "right";
@@ -1987,10 +2057,10 @@ function fbDrawWeek(g){
   }
 
   g.fillStyle = FBC.muted; g.font = "400 26px " + FB_BN;
-  g.fillText("গড় মুভমেন্ট " + (avg > 0 ? "+" : "") + avg + "%  ·  " +
-             fbBn(wk.length) + " দিনের হিসাব", 80, 1162);
+  g.fillText("গড় পরিবর্তন " + (avg > 0 ? "+" : "") + avg + "%  ·  " +
+             fbBn(wk.length) + " কার্যদিবসের হিসাব", 80, 1162);
 
-  fbFooter(g, "প্রতিদিনের কল পরের দিনের ক্লোজিং দামে মিলিয়ে দেখা।");
+  fbFooter(g, "প্রতিটি সিগন্যাল পরবর্তী কার্যদিবসের ক্লোজিং মূল্যে মূল্যায়িত।");
 }
 
 /*  Publish. Two clicks, no window.confirm — this file avoids it elsewhere for

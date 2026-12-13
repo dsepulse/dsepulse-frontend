@@ -1517,7 +1517,14 @@ const fbCr = n => (Number(n) / 10).toLocaleString("en-US",
 
 function fbMarketReady(){
   const m = (FBDATA || {}).market || {};
-  return m.dsex != null && (m.gainers != null || m.losers != null);
+  if(m.dsex == null) return false;
+  //  Presence is not usability. The breadth columns exist and read 0 on a
+  //  day the upload sent no breadth, and on 13 Dec that drew an empty bar
+  //  captioned "লেনদেনকৃত ১টি শেয়ার". A real DSE session has hundreds of
+  //  issues, so a zero total means no data — fall back to the Monday card.
+  const tot = Number(m.gainers || 0) + Number(m.losers || 0)
+            + Number(m.neutral || 0);
+  return tot > 0;
 }
 
 /*  The day decides the layout. Taken from the SERVER's date string rather

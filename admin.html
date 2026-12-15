@@ -468,6 +468,79 @@
     </div>
     <div class="sub" style="margin-top:8px">"Send test to me" emails one sample to the address above (no real users touched). "Run win-back now" emails any users who are due today — the daily GitHub Action does this automatically, so this button is just for manual runs.</div>
   </div>
+
+  <!--  PROMOTIONAL EMAIL
+        A broadcast to a chosen slice of the user table. Three things on this
+        card exist because of how email actually behaves:
+
+        · THE AUDIENCE COUNT IS LIVE. It is read from the server, not guessed
+          here, so what the button will do is visible before it is pressed.
+
+        · THE BANNER IS A URL, NOT AN UPLOAD. Gmail and Outlook strip data:
+          URIs and cid: attachments are unreliable through Resend's JSON API,
+          so the image has to be hosted. dsepulse.com already serves static
+          files, which makes /img/<name>.png the cheapest place to put it.
+
+        · THE PREVIEW CAN HIDE THE IMAGE. Most clients do not load remote
+          images until the reader asks. "Preview with images off" shows what
+          the majority actually open, which is the view that has to still
+          carry the offer.                                                -->
+  <div class="card">
+    <h2>Promotional email <span class="sub" style="text-transform:none;letter-spacing:0">— broadcast to a chosen audience</span></h2>
+    <div id="pmWarn" class="warn" hidden></div>
+    <div id="pmMsg" class="msg"></div>
+
+    <div class="grid2">
+      <div class="fld"><label>Audience</label>
+        <select id="pmSeg" style="width:100%" onchange="pmSegChanged()"></select></div>
+      <div class="fld"><label>Subject</label>
+        <input id="pmSubj" placeholder="55th Victory Day — special offer"></div>
+      <div class="fld"><label style="flex-wrap:wrap;gap:4px">Preheader <span class="sub">(inbox preview line)</span></label>
+        <input id="pmPre" placeholder="প্রিমিয়াম মাসিক ৳৭১ থেকে"></div>
+      <div class="fld"><label style="flex-wrap:wrap;gap:4px">Banner image URL <span class="sub">(https://, optional)</span></label>
+        <input id="pmImg" placeholder="https://dsepulse.com/img/victory.png"></div>
+      <div class="fld"><label>Banner alt text</label>
+        <input id="pmAlt" placeholder="Described for readers who block images"></div>
+      <div class="fld"><label>Button label</label>
+        <input id="pmCtaL" placeholder="See the offer"></div>
+      <div class="fld"><label>Button link</label>
+        <input id="pmCtaU" placeholder="https://dsepulse.com/#pricing"></div>
+      <div class="fld"><label style="flex-wrap:wrap;gap:4px">Cap this press <span class="sub">(blank = server cap)</span></label>
+        <input id="pmCap" type="number" step="1" min="1" placeholder=""></div>
+    </div>
+
+    <div class="fld" style="margin-top:12px">
+      <label style="flex-wrap:wrap;gap:4px">Body <span class="sub">— plain text. A blank line starts a new paragraph. No HTML needed.</span></label>
+      <textarea id="pmBody" class="fbcap" style="height:190px"
+        placeholder="Write the email here.&#10;&#10;Put the offer in the text, not only in the banner — most readers open with images switched off."></textarea>
+    </div>
+
+    <div class="bar" style="margin-top:14px">
+      <button class="btn" onclick="pmPreview(true)">Preview</button>
+      <button class="btn" onclick="pmPreview(false)">Preview with images off</button>
+      <input id="pmTest" class="search" style="max-width:240px" placeholder="your@email.com">
+      <button class="btn" onclick="pmTest()">Send test to me</button>
+      <button class="btn btn-pri" id="pmSendBtn" onclick="pmSend()">Send to audience</button>
+    </div>
+
+    <div id="pmPrevWrap" hidden style="margin-top:14px">
+      <div class="sub" id="pmPrevNote" style="margin-bottom:6px"></div>
+      <iframe id="pmPrev" style="width:100%;height:520px;border:1px solid var(--border2);border-radius:10px;background:#fff"></iframe>
+    </div>
+
+    <div class="gsec">Last 20 broadcasts</div>
+    <div class="tbl">
+      <table><thead><tr>
+        <th>When</th><th>Subject</th><th>Audience</th><th>Sent</th><th>Failed</th><th>Left</th>
+      </tr></thead><tbody id="pmHist">
+        <tr><td colspan="6" class="sub">Loading…</td></tr></tbody></table>
+    </div>
+    <div class="sub" style="margin-top:8px">Nobody who has unsubscribed, been
+      banned, or has no address is ever included, whichever audience is chosen.
+      The same subject to the same audience is one job: pressing Send again
+      continues it rather than mailing anyone twice. A list longer than the cap
+      reports what is left — press again to carry on.</div>
+  </div>
 </div>
 
 <script src="/env.js"></script>
@@ -493,7 +566,7 @@ async function unlock(){
   }catch(e){$("gateMsg").textContent="Could not reach backend: "+e.message}
 }
 function lock(){sessionStorage.removeItem("dse_admin_key");location.reload()}
-function boot(){loadStats();loadGrowth();loadUsers();loadPricing();loadCampaigns();loadReferral();loadTools();loadSocial();loadDigest();loadFb()}
+function boot(){loadStats();loadGrowth();loadUsers();loadPricing();loadCampaigns();loadReferral();loadTools();loadSocial();loadDigest();loadFb();loadPromo()}
 
 /*  Growth. Everything here comes from /api/admin/growth, which reads the
     users, transactions and subscriptions tables that already exist — no
@@ -2196,6 +2269,173 @@ function fbPublish(){
 }
 
 if(KEY){fetch(`${API}/api/admin/stats`,{headers:H()}).then(r=>{if(r.ok){$("gate").classList.add("hide");$("app").classList.remove("hide");boot();}}).catch(()=>{});}
+
+
+/*  ── PROMOTIONAL EMAIL ──────────────────────────────────────────────────
+    The counts come from the server because the browser has no business
+    deciding who is on the list. Everything else here is form handling.   */
+let PM = null;          //  last /promo-status payload
+let PM_BUSY = false;    //  guards the Send button against a double press
+
+function pmEsc(s){ return String(s==null?"":s)
+  .replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;"); }
+
+function pmBody(){
+  return {
+    subject: $("pmSubj").value.trim(),
+    body: $("pmBody").value,
+    segment: $("pmSeg").value || "all",
+    preheader: $("pmPre").value.trim(),
+    banner_url: $("pmImg").value.trim(),
+    banner_alt: $("pmAlt").value.trim(),
+    cta_label: $("pmCtaL").value.trim(),
+    cta_url: $("pmCtaU").value.trim(),
+    cap: $("pmCap").value ? Number($("pmCap").value) : null
+  };
+}
+
+function pmSegChanged(){
+  const c = (PM && PM.counts) || {};
+  const k = $("pmSeg").value;
+  const n = c[k];
+  $("pmMsg").textContent = (n == null)
+    ? "The size of this audience could not be read."
+    : n + " recipient" + (n === 1 ? "" : "s") + " in this audience right now.";
+}
+
+async function loadPromo(){
+  try{
+    const r = await fetch(`${API}/api/admin/promo-status`, {headers:H()});
+    if(!r.ok) throw new Error("HTTP " + r.status);
+    PM = await r.json();
+  }catch(e){
+    $("pmMsg").textContent = "Could not load the audience list (" + e.message + ").";
+    return;
+  }
+  const sel = $("pmSeg");
+  sel.innerHTML = (PM.segments||[]).map(s => {
+    const n = (PM.counts||{})[s.key];
+    return `<option value="${pmEsc(s.key)}">${pmEsc(s.label)}`
+         + (n == null ? "" : ` \u00b7 ${n}`) + `</option>`;
+  }).join("");
+
+  //  A missing key is the one failure that looks like success: the button
+  //  works, the server accepts, and nothing arrives.
+  const w = $("pmWarn");
+  if(PM.resend_configured === false){
+    w.hidden = false;
+    w.textContent = "RESEND_API_KEY is not set on this deployment — nothing can be sent.";
+  } else { w.hidden = true; }
+
+  const h = PM.history || [];
+  $("pmHist").innerHTML = h.length ? h.map(e =>
+    '<tr><td class="sub">' + pmEsc((e.ts||"").slice(0,16).replace("T"," ")) + '</td>' +
+    '<td>' + pmEsc(e.subject||"") + '</td>' +
+    '<td class="sub">' + pmEsc(e.segment||"") + ' (' + pmEsc(e.audience) + ')</td>' +
+    '<td>' + pmEsc(e.sent) + '</td>' +
+    '<td' + (Number(e.failed)>0 ? ' style="color:var(--danger)"' : ' class="sub"') + '>'
+      + pmEsc(e.failed) + '</td>' +
+    '<td' + (Number(e.remaining)>0 ? ' style="color:var(--amber)"' : ' class="sub"') + '>'
+      + pmEsc(e.remaining) + '</td></tr>').join("")
+    : '<tr><td colspan="6" class="sub">Nothing sent yet.</td></tr>';
+
+  pmSegChanged();
+}
+
+async function pmPreview(withImages){
+  const b = pmBody();
+  if(!b.subject || !b.body.trim()){
+    $("pmMsg").textContent = "A subject and a body are needed before previewing.";
+    return;
+  }
+  try{
+    const r = await fetch(`${API}/api/admin/promo-preview`,
+      {method:"POST", headers:H(), body:JSON.stringify(b)});
+    if(!r.ok) throw new Error("HTTP " + r.status);
+    const d = await r.json();
+    let html = d.html || "";
+    //  "Images off" is simulated by breaking the src, which is exactly what a
+    //  client that refuses remote images leaves the reader looking at.
+    if(!withImages) html = html.replace(/<img [^>]*>/g,
+      '<div style="padding:18px;background:#F4F0E6;border:1px dashed #C9CEC4;'
+      + 'color:#9AA3B0;font:12px Arial">[ image not loaded ]</div>');
+    $("pmPrevWrap").hidden = false;
+    $("pmPrev").srcdoc = html;
+    const notes = [];
+    notes.push(withImages ? "Preview with images shown."
+                          : "Preview as most inboxes open it — images blocked.");
+    notes.push(d.audience + " recipients would receive this.");
+    if(b.banner_url && !d.banner_ok)
+      notes.push("The banner URL was rejected — it must start with https://.");
+    if(b.cta_url && !d.cta_ok)
+      notes.push("The button link was rejected — the site home page will be used.");
+    $("pmPrevNote").textContent = notes.join("  ");
+    $("pmMsg").textContent = "";
+  }catch(e){
+    $("pmMsg").textContent = "Preview failed (" + e.message + ").";
+  }
+}
+
+async function pmTest(){
+  const to = $("pmTest").value.trim();
+  if(!to){ $("pmMsg").textContent = "Put an address in the test box first."; return; }
+  $("pmMsg").textContent = "Sending one test copy\u2026";
+  try{
+    const r = await fetch(`${API}/api/admin/promo-send?test=${encodeURIComponent(to)}`,
+      {method:"POST", headers:H(), body:JSON.stringify(pmBody())});
+    const d = await r.json();
+    $("pmMsg").textContent = (d.status === "test_sent")
+      ? "Test sent to " + to + ". No real user was touched."
+      : "Test failed: " + (d.detail || d.status || "unknown");
+  }catch(e){
+    $("pmMsg").textContent = "Test failed (" + e.message + ").";
+  }
+}
+
+async function pmSend(){
+  if(PM_BUSY) return;
+  const b = pmBody();
+  const n = ((PM && PM.counts) || {})[b.segment];
+  const label = (($("pmSeg").selectedOptions||[])[0]||{}).textContent || b.segment;
+  if(!b.subject || !b.body.trim()){
+    $("pmMsg").textContent = "A subject and a body are needed before sending.";
+    return;
+  }
+  //  Names the audience and the number, because "Send to audience" alone does
+  //  not tell you whether you are about to mail nine people or nine hundred.
+  if(!confirm("Send \"" + b.subject + "\"\n\nto: " + label
+            + "\nthat is " + (n == null ? "an unknown number of" : n)
+            + " recipient(s).\n\nAnyone already sent this exact subject is skipped.")){
+    return;
+  }
+  PM_BUSY = true;
+  $("pmSendBtn").disabled = true;
+  $("pmMsg").textContent = "Sending\u2026 this can take a while; do not close the tab.";
+  try{
+    const r = await fetch(`${API}/api/admin/promo-send`,
+      {method:"POST", headers:H(), body:JSON.stringify(b)});
+    const d = await r.json();
+    if(d.status === "error"){
+      $("pmMsg").textContent = "Refused: " + d.detail;
+    } else {
+      $("pmMsg").textContent =
+        "Sent " + d.sent + " of " + d.audience +
+        (d.already_sent_before ? " (" + d.already_sent_before + " had it already)" : "") +
+        (d.failed ? ", " + d.failed + " failed" : "") +
+        (d.remaining ? ". " + d.remaining + " still to go \u2014 press Send again to continue."
+                     : ". Nothing left to send.");
+    }
+    loadPromo();
+  }catch(e){
+    $("pmMsg").textContent = "Send failed (" + e.message + "). Check the history "
+      + "below before pressing again.";
+    loadPromo();
+  }finally{
+    PM_BUSY = false;
+    $("pmSendBtn").disabled = false;
+  }
+}
+
 </script>
 </body>
 </html>

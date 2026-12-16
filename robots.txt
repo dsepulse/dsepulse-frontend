@@ -50,3 +50,4 @@ Disallow: /analytics.html
 Disallow: /shell.html
 
 Sitemap: https://dsepulse.com/sitemap.xml
+Sitemap: https://dsepulse.com/sitemap-pages.xml

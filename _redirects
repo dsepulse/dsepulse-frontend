@@ -1,1 +1,8 @@
-/    /home.html   200!
+/learn              https://dsepulse-backend-production.up.railway.app/learn            200!
+/learn/             https://dsepulse-backend-production.up.railway.app/learn            200!
+/learn/*            https://dsepulse-backend-production.up.railway.app/learn/:splat     200!
+/stock              https://dsepulse-backend-production.up.railway.app/stock            200!
+/stock/             https://dsepulse-backend-production.up.railway.app/stock            200!
+/stock/*            https://dsepulse-backend-production.up.railway.app/stock/:splat     200!
+/sitemap-pages.xml  https://dsepulse-backend-production.up.railway.app/sitemap.xml      200!
+/                   /home.html                                                          200!

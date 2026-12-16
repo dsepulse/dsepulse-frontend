@@ -1,9 +1,4 @@
 #  dsepulse.com — Netlify configuration
-#
-#  ⚠  ONLY ADD THIS FILE IF THE REPO DOES NOT ALREADY HAVE ONE.
-#     If a netlify.toml already exists, do not replace it — send it to me and
-#     I will give you the exact blocks to merge. A replaced build config can
-#     break the deploy.
 
 #  Deploy previews must never be indexed. Netlify gives every branch and
 #  every pull request its own public URL; without this they compete with
@@ -48,3 +43,67 @@
   for = "/og-cover.png"
   [headers.values]
     Cache-Control = "public, max-age=604800"
+
+# ============================================================================
+#  SERVER-RENDERED PAGES  —  added 16 Dec 2026
+#
+#  /learn and /stock are rendered by the FastAPI backend, not built into this
+#  repo. These rules fetch them from Railway while the URL stays on
+#  dsepulse.com.
+#
+#  WHY status = 200 AND NOT 301.
+#  200 is a PROXY: the visitor and Google both stay on dsepulse.com and the
+#  page is fetched from Railway behind the scenes. A 301 would move the URL to
+#  the Railway domain, and every one of these pages would build its search
+#  authority on the wrong host.
+#
+#  force = true is required: without it a static file of the same name would
+#  win and the proxy would never run.
+#
+#  Netlify takes the FIRST matching redirect, so the exact paths are listed
+#  before their wildcards.
+#
+#  /sitemap.xml IS DELIBERATELY NOT PROXIED. This repo already serves a static
+#  sitemap covering the home page, how-it-works and the landing pages, and it
+#  has been submitted to Search Console. The backend's generated sitemap knows
+#  only about /learn, /stock and the ticker pages, so proxying the same path
+#  would quietly drop every existing page out of the file Google reads. The
+#  generated one is served alongside it at /sitemap-pages.xml instead, and
+#  robots.txt lists both.
+# ============================================================================
+
+[[redirects]]
+  from = "/learn"
+  to = "https://dsepulse-backend-production.up.railway.app/learn"
+  status = 200
+  force = true
+
+[[redirects]]
+  from = "/learn/*"
+  to = "https://dsepulse-backend-production.up.railway.app/learn/:splat"
+  status = 200
+  force = true
+
+[[redirects]]
+  from = "/stock"
+  to = "https://dsepulse-backend-production.up.railway.app/stock"
+  status = 200
+  force = true
+
+[[redirects]]
+  from = "/stock/*"
+  to = "https://dsepulse-backend-production.up.railway.app/stock/:splat"
+  status = 200
+  force = true
+
+#  The generated sitemap, under its own name so the static one is untouched.
+[[redirects]]
+  from = "/sitemap-pages.xml"
+  to = "https://dsepulse-backend-production.up.railway.app/sitemap.xml"
+  status = 200
+  force = true
+
+[[headers]]
+  for = "/sitemap-pages.xml"
+  [headers.values]
+    Content-Type = "application/xml; charset=UTF-8"

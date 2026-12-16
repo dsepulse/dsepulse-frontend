@@ -541,6 +541,66 @@
       continues it rather than mailing anyone twice. A list longer than the cap
       reports what is left — press again to carry on.</div>
   </div>
+
+  <!--  LEARNING HUB
+        The articles table has existed since the beginning with exactly one
+        endpoint: create. There was no way to list, edit or unpublish from the
+        panel at all, so a typo in a published guide could not be corrected.
+        This card is the editor; /learn renders what it saves.             -->
+  <div class="card">
+    <h2>Learning hub <span class="sub" style="text-transform:none;letter-spacing:0">— the guides at /learn</span></h2>
+    <div id="lnMsg" class="msg"></div>
+
+    <div class="bar" style="margin-bottom:12px">
+      <button class="btn btn-pri" onclick="lnNew()">+ New guide</button>
+      <button class="btn" onclick="loadLearn()">&#8635; Refresh</button>
+      <a class="btn" id="lnOpenHub" target="_blank" rel="noopener">Open /learn &#8599;</a>
+    </div>
+
+    <div class="tbl">
+      <table><thead><tr>
+        <th>Title</th><th>Section</th><th>Status</th><th>URL</th><th></th>
+      </tr></thead><tbody id="lnRows">
+        <tr><td colspan="5" class="sub">Loading…</td></tr></tbody></table>
+    </div>
+
+    <div id="lnEdit" class="hide" style="margin-top:18px;padding-top:16px;
+         border-top:1px solid var(--panel2)">
+      <input id="lnId" type="hidden">
+      <div class="grid2">
+        <div class="fld" style="grid-column:1/-1"><label>Title</label>
+          <input id="lnTitle" maxlength="160" placeholder="BO Account কি এবং কিভাবে খুলবেন"></div>
+        <div class="fld"><label>Section</label><select id="lnCat" style="width:100%"></select></div>
+        <div class="fld"><label style="flex-wrap:wrap;gap:4px">URL slug <span class="sub">(blank = from title)</span></label>
+          <input id="lnSlug" maxlength="80" placeholder="bo-account"></div>
+        <div class="fld"><label>Read time (minutes)</label>
+          <input id="lnRead" type="number" min="1" step="1" value="5"></div>
+        <div class="fld"><label>Status</label><select id="lnStatus" style="width:100%">
+          <option value="published">Published</option>
+          <option value="draft">Draft</option></select></div>
+      </div>
+      <div class="fld" style="margin-top:12px">
+        <label style="flex-wrap:wrap;gap:4px">Excerpt <span class="sub">— one or two lines; this is the search-result snippet</span></label>
+        <input id="lnExcerpt" maxlength="300"></div>
+      <div class="fld" style="margin-top:12px">
+        <label style="flex-wrap:wrap;gap:4px">Content <span class="sub">— plain text. Blank line = new paragraph. A line starting with ## is a subheading, a line starting with - is a bullet.</span></label>
+        <textarea id="lnBody" class="fbcap" style="height:300px"
+          placeholder="## উপশিরোনাম&#10;&#10;এখানে লিখুন।&#10;&#10;- প্রথম পয়েন্ট&#10;- দ্বিতীয় পয়েন্ট"></textarea>
+      </div>
+      <div class="bar" style="margin-top:14px">
+        <button class="btn btn-pri" onclick="lnSave()">Save guide</button>
+        <a class="btn" id="lnView" target="_blank" rel="noopener" hidden>View page &#8599;</a>
+        <button class="btn" onclick="lnClose()">Cancel</button>
+        <button class="btn" style="margin-left:auto;border-color:var(--danger);color:var(--danger)"
+                onclick="lnDelete()" id="lnDel" hidden>Delete</button>
+      </div>
+    </div>
+    <div class="sub" style="margin-top:10px">A draft is saved but not published:
+      /learn shows published guides only. The URL comes from the slug if the
+      column exists, otherwise it is derived from the title — which means
+      renaming a guide changes its address, so set a slug on anything you
+      intend to share.</div>
+  </div>
 </div>
 
 <script src="/env.js"></script>
@@ -566,7 +626,7 @@ async function unlock(){
   }catch(e){$("gateMsg").textContent="Could not reach backend: "+e.message}
 }
 function lock(){sessionStorage.removeItem("dse_admin_key");location.reload()}
-function boot(){loadStats();loadGrowth();loadUsers();loadPricing();loadCampaigns();loadReferral();loadTools();loadSocial();loadDigest();loadFb();loadPromo()}
+function boot(){loadStats();loadGrowth();loadUsers();loadPricing();loadCampaigns();loadReferral();loadTools();loadSocial();loadDigest();loadFb();loadPromo();loadLearn()}
 
 /*  Growth. Everything here comes from /api/admin/growth, which reads the
     users, transactions and subscriptions tables that already exist — no
@@ -2434,6 +2494,124 @@ async function pmSend(){
     PM_BUSY = false;
     $("pmSendBtn").disabled = false;
   }
+}
+
+
+
+/*  ── LEARNING HUB ───────────────────────────────────────────────────────── */
+let LN = null;
+
+function lnEsc(s){ return String(s==null?"":s)
+  .replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;"); }
+
+async function loadLearn(){
+  try{
+    const r = await fetch(`${API}/api/admin/articles`, {headers:H()});
+    if(!r.ok) throw new Error("HTTP " + r.status);
+    LN = await r.json();
+  }catch(e){
+    $("lnMsg").textContent = "Could not load the guides (" + e.message + ").";
+    return;
+  }
+  const site = LN.site || "";
+  $("lnOpenHub").href = site + "/learn";
+
+  const sel = $("lnCat");
+  sel.innerHTML = (LN.sections||[]).map(s =>
+    `<option value="${lnEsc(s)}">${lnEsc(s)}${(LN.section_bn||{})[s] ? " \u00b7 " + lnEsc(LN.section_bn[s]) : ""}</option>`
+  ).join("");
+
+  const rows = LN.articles || [];
+  $("lnRows").innerHTML = rows.length ? rows.map(a => {
+    const pub = String(a.status||"") === "published";
+    return '<tr>'
+      + '<td><a href="#" onclick="lnEditRow(' + "'" + lnEsc(String(a.id)) + "'" + ');return false">'
+        + lnEsc(a.title || "(untitled)") + '</a></td>'
+      + '<td class="sub">' + lnEsc(a.category || "") + '</td>'
+      + '<td' + (pub ? ' style="color:var(--success)"' : ' class="sub"') + '>'
+        + (pub ? "Published" : "Draft") + '</td>'
+      + '<td class="sub"><a href="' + lnEsc(site + "/learn/" + (a._slug||"")) + '" target="_blank" rel="noopener">/learn/'
+        + lnEsc(a._slug||"") + '</a></td>'
+      + '<td><button class="btn" onclick="lnEditRow(' + "'" + lnEsc(String(a.id)) + "'" + ')">Edit</button></td>'
+      + '</tr>';
+  }).join("") : '<tr><td colspan="5" class="sub">No guides yet. Press New guide.</td></tr>';
+
+  $("lnMsg").textContent = rows.length + " guide" + (rows.length===1?"":"s")
+    + ", " + rows.filter(a=>String(a.status||"")==="published").length + " published.";
+}
+
+function lnNew(){
+  $("lnId").value=""; $("lnTitle").value=""; $("lnSlug").value="";
+  $("lnExcerpt").value=""; $("lnBody").value=""; $("lnRead").value=5;
+  $("lnStatus").value="published";
+  $("lnDel").hidden = true; $("lnView").hidden = true;
+  $("lnEdit").classList.remove("hide");
+  $("lnTitle").focus();
+}
+
+function lnEditRow(id){
+  const a = ((LN&&LN.articles)||[]).find(x => String(x.id) === String(id));
+  if(!a){ $("lnMsg").textContent = "That guide is no longer in the list."; return; }
+  $("lnId").value = a.id;
+  $("lnTitle").value = a.title || "";
+  $("lnSlug").value = a.slug || "";
+  $("lnCat").value = a.category || ($("lnCat").options[0]||{}).value || "";
+  $("lnExcerpt").value = a.excerpt || "";
+  $("lnBody").value = a.content || "";
+  $("lnRead").value = a.read_time || 5;
+  $("lnStatus").value = a.status || "published";
+  $("lnDel").hidden = false;
+  const v = $("lnView");
+  v.href = (LN.site||"") + "/learn/" + (a._slug||""); v.hidden = false;
+  $("lnEdit").classList.remove("hide");
+  $("lnEdit").scrollIntoView({behavior:"smooth", block:"start"});
+}
+
+function lnClose(){ $("lnEdit").classList.add("hide"); }
+
+async function lnSave(){
+  const body = {
+    id: $("lnId").value || null,
+    title: $("lnTitle").value.trim(),
+    category: $("lnCat").value,
+    slug: $("lnSlug").value.trim(),
+    excerpt: $("lnExcerpt").value.trim(),
+    content: $("lnBody").value,
+    read_time: Number($("lnRead").value || 5),
+    status: $("lnStatus").value
+  };
+  if(!body.title){ $("lnMsg").textContent = "A title is needed."; return; }
+  if(!body.content.trim()){ $("lnMsg").textContent = "The guide has no content."; return; }
+  $("lnMsg").textContent = "Saving\u2026";
+  try{
+    const r = await fetch(`${API}/api/admin/articles`,
+      {method:"POST", headers:H(), body:JSON.stringify(body)});
+    const d = await r.json();
+    if(d.status === "error"){ $("lnMsg").textContent = "Refused: " + d.detail; return; }
+    //  The slug column may not exist; the server says so rather than failing,
+    //  and the page still works off the derived slug.
+    $("lnMsg").textContent = (d.status === "updated" ? "Updated. " : "Saved. ")
+      + (d.note ? d.note + " " : "") + (d.url || "");
+    lnClose();
+    loadLearn();
+  }catch(e){
+    $("lnMsg").textContent = "Save failed (" + e.message + ").";
+  }
+}
+
+async function lnDelete(){
+  const id = $("lnId").value;
+  if(!id) return;
+  const t = $("lnTitle").value || "this guide";
+  if(!confirm("Delete \"" + t + "\" permanently?\n\nThis cannot be undone.")) return;
+  try{
+    const r = await fetch(`${API}/api/admin/articles/delete`,
+      {method:"POST", headers:H(), body:JSON.stringify({id:id})});
+    const d = await r.json();
+    $("lnMsg").textContent = (d.status === "deleted") ? "Deleted."
+      : ("Could not delete: " + (d.detail || d.status));
+    lnClose(); loadLearn();
+  }catch(e){ $("lnMsg").textContent = "Delete failed (" + e.message + ")."; }
 }
 
 </script>

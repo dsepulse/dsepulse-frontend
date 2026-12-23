@@ -366,6 +366,7 @@
   <div class="card">
     <h2>Daily digest <span class="sub" style="text-transform:none;letter-spacing:0">— the 18:00 subscriber email</span></h2>
     <div id="dgWarn" class="warn" hidden></div>
+    <div id="dgSnap" class="sub" style="margin-top:6px"></div>
     <div id="dgVerdict" class="dgv sub">Loading…</div>
     <div id="dgMsg" class="msg"></div>
     <div class="stats" id="dgStats"></div>
@@ -1403,6 +1404,29 @@ function renderDigest(){
       "failed. Send now still works in the meantime.";
     w.hidden = false;
   } else { w.hidden = true; w.innerHTML = ""; }
+
+  /*  SNAPSHOT HEALTH.
+      digest_snapshot is what every track-record figure is computed from, and
+      between 3 Sep and 29 Nov 2026 it recorded nothing while the engines ran
+      - 57 sessions lost with no alarm, because the write's return value was
+      discarded. The server verifies the write now; this is where you see it
+      without opening DevTools.                                            */
+  const sn = d.snapshot || null, se = $("dgSnap");
+  if(!sn){
+    se.textContent = "Snapshot health is not reported by this server build.";
+  } else {
+    const bits = ["last written " + esc(sn.last_date || "never")];
+    if(sn.rows != null) bits.push(sn.rows + " rows");
+    if(sn.sessions_behind != null)
+      bits.push(sn.sessions_behind + " session(s) behind");
+    se.innerHTML = (sn.healthy
+        ? "<b style='color:#13704A'>Track record recording normally</b> \u00b7 "
+        : "<b style='color:#B3261E'>TRACK RECORD NOT RECORDING</b> \u00b7 ")
+      + esc(bits.join(" \u00b7 "))
+      + (sn.ok === false
+         ? " \u2014 the last write FAILED, so figures from this date are incomplete."
+         : "");
+  }
 
   let v = "", cls = "dgok";
   if(!d.scheduler_enabled){
